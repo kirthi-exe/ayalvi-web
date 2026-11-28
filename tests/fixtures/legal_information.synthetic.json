@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "publicationApproved": true,
+  "operationalReviewApproved": true,
+  "version": "synthetic-v1",
+  "effectiveDate": "2026-11-28",
+  "operator": {
+    "name": "Synthetic Operator",
+    "address": "Synthetic business address for tests only",
+    "legalForm": "individual"
+  },
+  "contacts": {
+    "support": "support@example.test",
+    "privacy": "privacy@example.test",
+    "safety": "safety@example.test"
+  },
+  "documents": {
+    "privacy": {
+      "url": "https://legal.example.test/privacy",
+      "sections": [
+        {
+          "id": "purposes",
+          "title": "purposes",
+          "body": "Synthetic notice content for tests only."
+        },
+        {
+          "id": "categories",
+          "title": "categories",
+          "body": "Synthetic notice content for tests only."
+        },
+        {
+          "id": "legalGrounds",
+          "title": "legalGrounds",
+          "body": "Synthetic notice content for tests only."
+        },
+        {
+          "id": "recipients",
+          "title": "recipients",
+          "body": "Synthetic notice content for tests only."
+        },
+        {
+          "id": "transfers",
+          "title": "transfers",
+          "body": "Synthetic notice content for tests only."
+        },
+        {
+          "id": "retention",
+          "title": "retention",
+          "body": "Synthetic notice content for tests only."
+        },
+        {
+          "id": "rights",
+          "title": "rights",
+          "body": "Synthetic notice content for tests only."
+        },
+        {
+          "id": "complaints",
+          "title": "complaints",
+          "body": "Synthetic notice content for tests only."
+        }
+      ]
+    },
+    "terms": {
+      "url": "https://legal.example.test/terms",
+      "sections": [
+        {
+          "id": "scope",
+          "title": "scope",
+          "body": "Synthetic notice content for tests only."
+        }
+      ]
+    },
+    "legalNotice": {
+      "url": "https://legal.example.test/legal",
+      "sections": [
+        {
+          "id": "scope",
+          "title": "scope",
+          "body": "Synthetic notice content for tests only."
+        }
+      ]
+    }
+  }
+}

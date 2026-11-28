@@ -42,6 +42,7 @@ export function Footer() {
         <Link href="/privacy">Privacy</Link>
         <Link href="/waitlist/privacy">Waitlist privacy</Link>
         <Link href="/terms">Terms</Link>
+        <Link href="/legal">Legal Notice</Link>
         <Link href="/community-guidelines">Community Guidelines</Link>
         <Link href="/contact">Contact</Link>
         {socials.map(([label, url]) =>

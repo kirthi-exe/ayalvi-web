@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "check:legal": "node scripts/check-legal-release.mjs",
+    "build:release": "npm run check:legal && next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

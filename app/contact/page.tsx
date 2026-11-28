@@ -1,32 +1,23 @@
-import Link from "next/link";
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { legalConfiguration } from "@/lib/legal/configuration";
 export const metadata: Metadata = { title: "Contact" };
+export const dynamic = "force-dynamic";
 export default function Contact() {
-  const email = process.env.NEXT_PUBLIC_CONTACT_EMAIL;
+  const { information } = legalConfiguration();
+  if (!information) notFound();
   return (
     <main id="main" className="document wrap">
-      <span className="eyebrow">AYALVI / GET IN TOUCH</span>
-      <h1>Let’s talk.</h1>
+      <h1>Contact Ayalvi</h1>
       <p>
-        For questions about Ayalvi, Early Access or your waitlist information,
-        get in touch with our team.
+        <a href={`mailto:${information.contacts.support}`}>Support</a>
       </p>
-      {email ? (
-        <a className="button" href={`mailto:${email}`}>
-          Contact Ayalvi ↗
-        </a>
-      ) : (
-        <p className="legal-notice">
-          Our contact channel is being prepared and will be published before
-          public launch.
-        </p>
-      )}
-      <h2>Looking for Early Access?</h2>
       <p>
-        We’re bringing Tamil connections closer across Switzerland, Germany and
-        Austria.
+        <a href={`mailto:${information.contacts.privacy}`}>Privacy requests</a>
       </p>
-      <Link href="/#early-access">Join the waitlist →</Link>
+      <p>
+        <a href={`mailto:${information.contacts.safety}`}>Safety concerns</a>
+      </p>
     </main>
   );
 }

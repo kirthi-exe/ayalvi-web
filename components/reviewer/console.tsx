@@ -1,6 +1,12 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- signed private media must bypass image optimization/caches */
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   reasons,
   type Reason,
@@ -257,7 +263,9 @@ export function ReviewerConsole() {
         .catch(() => setNotice("Use the video controls to play."));
     else element.pause();
   }, []);
-  useEffect(() => {
+  // Shortcuts must observe the committed guards before the UI can be used.
+  // A passive effect can leave the previous busy handler installed for a frame.
+  useLayoutEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (

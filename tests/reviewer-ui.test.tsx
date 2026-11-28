@@ -65,13 +65,32 @@ afterEach(() => {
   vi.useRealTimers();
 });
 async function ready() {
-  render(
+  const view = render(
     <StrictMode>
       <ReviewerConsole />
     </StrictMode>,
   );
   await screen.findByText("Anu");
+  return view;
 }
+it("uses current shortcut guards as soon as a review is presented across repeated mounts", async () => {
+  for (let index = 0; index < 12; index++) {
+    queue = [make(), make(id2)];
+    vi.mocked(fetch).mockClear();
+    const view = await ready();
+    fireEvent.keyDown(document.body, { key: "a" });
+    fireEvent.keyDown(document.body, { key: "a" });
+    await screen.findByText("Bala");
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([, init]) => JSON.parse(init!.body as string).action === "approve",
+        ),
+    ).toHaveLength(1);
+    view.unmount();
+  }
+});
 it("loads pending count and minimal review details without identity fields", async () => {
   await ready();
   expect(screen.getByText("2 pending")).toBeVisible();
