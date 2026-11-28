@@ -67,7 +67,9 @@ export async function POST(request: Request) {
         reportEmailFailure();
       }
     }
-    return reply({ success: true, ...(referralCode ? { referralCode } : {}) });
+    // Referral codes are mailbox-only: returning one only for a new address
+    // reveals membership to anyone who knows that address.
+    return reply({ success: true });
   } catch {
     return reply(
       { message: "We couldn’t save your signup. Please try again shortly." },

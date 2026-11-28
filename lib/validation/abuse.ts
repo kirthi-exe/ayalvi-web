@@ -1,8 +1,9 @@
-// Extension point: verify a Turnstile token server-side here before insertion.
-// V1 uses the honeypot, bounded body, strict validation and same-origin checks.
+import { createLoginLimiter } from "../admin/rate-limit";
+// Bounded, hashed per-process/IP budget. A platform WAF/shared limiter remains
+// necessary across instances; never trust a caller-supplied IP off Vercel.
+const allowSubmission = createLoginLimiter();
 export async function verifyAbuseProtection(
   _request: Request,
 ): Promise<boolean> {
-  void _request;
-  return true;
+  return allowSubmission(_request.headers);
 }

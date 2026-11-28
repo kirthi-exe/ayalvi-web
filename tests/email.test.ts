@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/validation/abuse", () => ({
+  verifyAbuseProtection: vi.fn(async () => true),
+}));
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   insert: vi.fn(),
@@ -73,7 +76,7 @@ it("sends once after a committed new signup with normalized recipient and owned 
   expect(options.idempotencyKey).toMatch(
     /^waitlist-confirmation-v1\/[a-f0-9]{64}$/,
   );
-  expect(await response.json()).toEqual({ success: true, referralCode: code });
+  expect(await response.json()).toEqual({ success: true });
 });
 it("does not resend on duplicates, normalized retries or self-referral duplicates", async () => {
   await POST(request(valid));
@@ -139,7 +142,6 @@ it("provider rejection or exceptions never change signup success or leak details
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       success: true,
-      referralCode: code,
     });
   }
   expect(console.error).toHaveBeenCalledWith("waitlist_confirmation: failed");

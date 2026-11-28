@@ -1,0 +1,102 @@
+"use client";
+import { useEffect, useState, useRef } from "react";
+export default function WaitlistPrivacyPage() {
+  const [token, setToken] = useState(""),
+    [purpose, setPurpose] = useState("unsubscribe"),
+    [email, setEmail] = useState(""),
+    [message, setMessage] = useState(""),
+    [busy, setBusy] = useState(false);
+  const initialProof = useRef<{ token: string; purpose: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    const p = new URLSearchParams(location.hash.slice(1));
+    const t = initialProof.current?.token ?? p.get("token");
+    const requestedPurpose = initialProof.current?.purpose ?? p.get("purpose");
+    if (t && /^[A-Za-z0-9_-]{43}$/.test(t)) {
+      initialProof.current = {
+        token: t,
+        purpose: requestedPurpose === "delete" ? "delete" : "unsubscribe",
+      };
+      queueMicrotask(() => {
+        if (!active) return;
+        setToken(t);
+        if (requestedPurpose === "delete") setPurpose("delete");
+      });
+    }
+    history.replaceState(null, "", location.pathname);
+    return () => {
+      active = false;
+    };
+  }, []);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await fetch("/api/waitlist/privacy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          token
+            ? { action: "confirm", purpose, token }
+            : { action: "request", purpose, email },
+        ),
+      });
+      setMessage(
+        r.ok
+          ? token
+            ? "Request received. Valid, unexpired requests have been applied."
+            : "If this address is registered, a confirmation link will be sent."
+          : "This service is unavailable. Please try again later.",
+      );
+      if (r.ok) {
+        setToken("");
+        setEmail("");
+      }
+    } catch {
+      setMessage("This service is unavailable. Please try again later.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main>
+      <h1>Waitlist privacy</h1>
+      <p>
+        Changes require confirmation from your mailbox. Links expire after 30
+        minutes and can be used once.
+      </p>
+      <form onSubmit={submit}>
+        {!token && (
+          <>
+            <label>
+              Email
+              <input
+                type="email"
+                required
+                maxLength={254}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+            <label>
+              Request
+              <select
+                value={purpose}
+                onChange={(e) => setPurpose(e.target.value)}
+              >
+                <option value="unsubscribe">Unsubscribe</option>
+                <option value="delete">Delete registration</option>
+              </select>
+            </label>
+          </>
+        )}
+        <button disabled={busy}>
+          {token
+            ? `Confirm ${purpose === "delete" ? "deletion" : "unsubscribe"}`
+            : "Request confirmation"}
+        </button>
+      </form>
+      <p role="status">{message}</p>
+    </main>
+  );
+}
