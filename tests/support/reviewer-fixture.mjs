@@ -7,6 +7,7 @@ const reviews = [1, 2].map((n) => ({
   city: "Zürich",
   submitted_at: "2026-10-01T10:00:00Z",
 }));
+const initialReviews = structuredClone(reviews);
 const user = {
   id: "00000000-0000-4000-8000-000000000010",
   aud: "authenticated",
@@ -16,6 +17,7 @@ const user = {
   user_metadata: {},
   created_at: "2026-10-01T00:00:00Z",
 };
+let sessionActive = false;
 export async function reviewerFixture(req, res) {
   const respond = (data, status = 200) => {
     res.writeHead(status, {
@@ -24,6 +26,11 @@ export async function reviewerFixture(req, res) {
     });
     res.end(JSON.stringify(data));
   };
+  if (req.url === "/testing/reset-reviews" && req.method === "POST") {
+    reviews.splice(0, reviews.length, ...structuredClone(initialReviews));
+    respond({ ready: true });
+    return true;
+  }
   if (req.url?.startsWith("/auth/v1/token")) {
     let text = "";
     for await (const chunk of req) text += chunk;
@@ -35,6 +42,7 @@ export async function reviewerFixture(req, res) {
       respond({ message: "Denied" }, 400);
       return true;
     }
+    sessionActive = true;
     respond({
       access_token: "reviewer-fixture-token",
       refresh_token: "discarded-fixture-refresh",
@@ -45,9 +53,17 @@ export async function reviewerFixture(req, res) {
     return true;
   }
   if (req.url === "/auth/v1/user") {
-    if (req.headers.authorization === "Bearer reviewer-fixture-token")
+    if (
+      sessionActive &&
+      req.headers.authorization === "Bearer reviewer-fixture-token"
+    )
       respond(user);
     else respond({ message: "Denied" }, 401);
+    return true;
+  }
+  if (req.url === "/auth/v1/logout?scope=local") {
+    sessionActive = false;
+    respond({});
     return true;
   }
   if (req.url?.startsWith("/storage/v1/object/sign/profile-photos/")) {

@@ -1,3 +1,4 @@
+import { readBoundedBody } from "@/lib/security/body";
 import { after } from "next/server";
 import {
   sendWaitlistConfirmation,
@@ -6,39 +7,36 @@ import {
 import { insertEntry } from "@/lib/supabase/waitlist";
 import { validate } from "@/lib/validation/waitlist";
 import { verifyAbuseProtection } from "@/lib/validation/abuse";
+import { waitlistCollectionEnabled } from "@/lib/legal/collection";
 export const runtime = "nodejs";
 const reply = (body: object, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 export async function POST(request: Request) {
+  if (!waitlistCollectionEnabled())
+    return reply(
+      { message: "Early Access registration is currently paused." },
+      503,
+    );
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin)
     return reply({ message: "Submission not permitted." }, 403);
   if (!request.headers.get("content-type")?.startsWith("application/json"))
     return reply({ message: "Expected JSON." }, 415);
-  const reader = request.body?.getReader();
-  if (!reader) return reply({ message: "Missing submission." }, 400);
   try {
-    let size = 0;
-    const chunks: Uint8Array[] = [];
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 4096) {
-        await reader.cancel();
-        return reply({ message: "Submission too large." }, 413);
-      }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
+    const body = await readBoundedBody(request, 4096);
+    if (body.status !== 200)
+      return reply(
+        {
+          message:
+            body.status === 413
+              ? "Submission too large."
+              : "Invalid submission.",
+        },
+        body.status,
+      );
     let input: unknown;
     try {
-      input = JSON.parse(new TextDecoder().decode(bytes));
+      input = JSON.parse(body.text);
     } catch {
       return reply({ message: "Invalid submission." }, 400);
     }

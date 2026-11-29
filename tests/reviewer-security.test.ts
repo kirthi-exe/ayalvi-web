@@ -255,3 +255,19 @@ it("authorized server page renders a console shell without signed URLs or access
   );
   expect(mocks.fetch).not.toHaveBeenCalled();
 });
+
+it("logout asks Auth to revoke only the current session and clears the cookie even during failure", async () => {
+  mocks.fetch.mockRejectedValueOnce(new Error("private provider detail"));
+  const response = await logout(req({}));
+  expect(response.status).toBe(303);
+  expect(mocks.fetch).toHaveBeenCalledWith(
+    "https://review.example/auth/v1/logout?scope=local",
+    expect.objectContaining({
+      method: "POST",
+      redirect: "error",
+      cache: "no-store",
+    }),
+  );
+  expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+  expect(await response.text()).not.toContain("private provider detail");
+});

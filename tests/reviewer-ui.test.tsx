@@ -226,3 +226,46 @@ it("network failures show a neutral message without losing the current item", as
   expect(screen.getByText("Anu")).toBeVisible();
   expect(document.body.textContent).not.toContain("private-url-token");
 });
+
+it("a late decision response cannot reload media after the tab was hidden", async () => {
+  await ready();
+  let resolve!: (response: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(
+    () =>
+      new Promise<Response>((done) => {
+        resolve = done;
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Approve$/ }));
+  const calls = vi.mocked(fetch).mock.calls.length;
+  fireEvent(window, new Event("pagehide"));
+  expect(document.querySelector("video")).toBeNull();
+  await act(async () => {
+    resolve(Response.json({ finalized: true }));
+  });
+  expect(fetch).toHaveBeenCalledTimes(calls);
+  expect(document.querySelector("video")).toBeNull();
+});
+it("session invalidation in another tab clears media and disables decisions", async () => {
+  const channels: {
+    onmessage?: (e: { data: string }) => void;
+    close: ReturnType<typeof vi.fn>;
+  }[] = [];
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      onmessage?: (e: { data: string }) => void;
+      close = vi.fn();
+      constructor() {
+        channels.push(this);
+      }
+    },
+  );
+  const view = await ready();
+  act(() => channels.at(-1)!.onmessage!({ data: "invalidate" }));
+  expect(document.querySelector("video")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("session changed");
+  expect(screen.queryByRole("button", { name: /^Approve$/ })).toBeNull();
+  view.unmount();
+  expect(channels.at(-1)!.close).toHaveBeenCalled();
+});

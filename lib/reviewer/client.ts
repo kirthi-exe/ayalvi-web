@@ -44,6 +44,7 @@ export function reviewerClient() {
         fetch(input, {
           ...init,
           cache: "no-store",
+          redirect: "error",
           signal: AbortSignal.timeout(15000),
         }),
     },

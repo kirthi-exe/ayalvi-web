@@ -1,5 +1,7 @@
 # Internal waitlist referrals
 
+Historical implementation note. Current registration responses never return referral codes. Collection requires approved legal information and explicit enablement. See [the current hardening review](docs/website-hardening-review.md) before any rollout; the instructions below do not authorize deployment.
+
 This feature is for internal testing. No public sharing campaign or social integrations are included. The linked database has not been changed.
 
 ## Architecture and deployment order

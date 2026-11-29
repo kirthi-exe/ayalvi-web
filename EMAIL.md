@@ -1,5 +1,7 @@
 # Waitlist confirmation email
 
+Historical implementation note. Current registration responses never return referral codes. Collection requires approved legal information and explicit enablement. See [the current hardening review](docs/website-hardening-review.md) before any rollout; the instructions below do not authorize deployment.
+
 A genuinely new `join_waitlist` result includes its owned referral code. Only that result schedules a confirmation through Next.js `after()`; duplicates, self-referral duplicates, invalid requests and failed database writes never schedule email. The database remains authoritative. No migration, grant, RPC or mobile-table changes are needed.
 
 `lib/email/client.ts` constructs the official Resend SDK server-side. `confirmation.ts` sends only destination, sender, subject, HTML/text and the referral URL. `template.ts` contains the separate branded template and canonical-link validation. No contacts, audiences, tracking pixels, analytics tags or provider response IDs are added to the signup response.
@@ -16,7 +18,7 @@ The subject is “You're on the Ayalvi Early Access list”. HTML and plain text
 
 ## Reliability and privacy limits
 
-A stable SHA-256 digest of the genuine referral code forms the provider idempotency key. Database uniqueness is the primary protection against resend on HTTP retries; Resend's additional idempotency window is 24 hours ([provider documentation](https://resend.com/docs/dashboard/emails/idempotency-keys)). No email-to-code lookup or duplicate flag is introduced. Existing observable referral-code presence remains unchanged; email scheduling happens after the response.
+A stable SHA-256 digest of the genuine referral code forms the provider idempotency key. Database uniqueness is the primary protection against resend on HTTP retries; Resend's additional idempotency window is 24 hours ([provider documentation](https://resend.com/docs/dashboard/emails/idempotency-keys)). No email-to-code lookup or duplicate flag is introduced. Signup responses contain no referral code for either new or existing addresses; email scheduling happens after the response.
 
 `after()` is managed by Next/Vercel but is not a durable queue and remains bounded by the hosting function duration ([Next.js documentation](https://nextjs.org/docs/app/api-reference/functions/after)). A crash after commit, missing configuration or provider failure can leave a signup without confirmation. Duplicate submission deliberately does not retry delivery. V1 has no automatic retries, historical backfill, per-entry delivery status, bounce webhooks or admin resend feature. Use restricted provider logs for delivery investigation; do not promise guaranteed delivery. Email ownership is not verified, so this confirmation is not proof of ownership.
 

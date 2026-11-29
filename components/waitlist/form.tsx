@@ -5,16 +5,22 @@ import { useRef, useState } from "react";
 import { genderOptions, interestOptions } from "@/lib/constants/site";
 import { incomingReferral, completeReferral } from "@/lib/referrals/storage";
 import { getUtm, track } from "@/lib/analytics/events";
-export function WaitlistForm() {
+export function WaitlistForm({
+  collectionEnabled = false,
+}: {
+  collectionEnabled?: boolean;
+}) {
   const router = useRouter();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const started = useRef(false);
+  const inFlight = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (pending) return;
+    if (inFlight.current || !collectionEnabled) return;
+    inFlight.current = true;
     setPending(true);
     setErrors({});
     setMessage("");
@@ -24,6 +30,7 @@ export function WaitlistForm() {
       const response = await fetch("/api/waitlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           ...values,
           is_18_plus: values.is_18_plus === "on",
@@ -51,6 +58,7 @@ export function WaitlistForm() {
         "We couldn’t connect. Please check your connection and try again.",
       );
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   }
@@ -66,6 +74,16 @@ export function WaitlistForm() {
         {errors[name]}
       </span>
     ) : null;
+  if (!collectionEnabled)
+    return (
+      <section
+        className="waitlist-form"
+        aria-label="Ayalvi Early Access waitlist"
+      >
+        <h3>Early Access registration is currently paused.</h3>
+        <p>Please check back later.</p>
+      </section>
+    );
   return (
     <form
       ref={form}

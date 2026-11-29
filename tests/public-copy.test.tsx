@@ -82,7 +82,7 @@ it("public prose, metadata and visible attributes contain no dash punctuation", 
   expect(violations).toEqual([]);
 });
 it("renders dash-free gender labels without changing submitted enum values", () => {
-  render(<WaitlistForm />);
+  render(<WaitlistForm collectionEnabled />);
   const select = screen.getByLabelText("Gender", { exact: true });
   const options = within(select).getAllByRole("option");
   for (const option of options) expect(option.textContent).not.toMatch(/[-–—]/);

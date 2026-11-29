@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { requireAdmin } from "./auth";
+import { backendFetch } from "../supabase/transport";
 import { parseFilters, type SearchParams } from "./filters";
 export type Breakdown = { label: string; count: number };
 export type RecentEntry = {
@@ -54,13 +55,11 @@ export async function loadDashboard(query: SearchParams) {
       key = process.env.SUPABASE_SECRET_KEY;
     if (!url || !key) throw new Error("Unavailable");
     const client = createClient(url, key, {
+      global: { fetch: backendFetch },
       auth: {
         persistSession: false,
         autoRefreshToken: false,
         detectSessionInUrl: false,
-      },
-      global: {
-        fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
       },
     });
     const { data, error } = await client.rpc("admin_waitlist_dashboard", {

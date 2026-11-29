@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 test("reviewer page and gateway deny signed-out requests", async ({
   page,
   request,
@@ -14,12 +15,11 @@ test("reviewer page and gateway deny signed-out requests", async ({
 });
 test("reviewer signs in and processes a synthetic queue with keyboard controls", async ({
   page,
+  request,
 }, testInfo) => {
-  test.skip(
-    testInfo.project.name !== "desktop",
-    "Desktop-only synthetic workflow; privacy checks run on both viewports.",
-  );
-  await page.setViewportSize({ width: 1440, height: 1080 });
+  await request.post("http://127.0.0.1:3101/testing/reset-reviews");
+  if (testInfo.project.name === "desktop")
+    await page.setViewportSize({ width: 1440, height: 1080 });
   await page.goto("/admin/verifications/login");
   await page.getByLabel("Email", { exact: true }).fill("reviewer@example.test");
   await page
@@ -30,6 +30,13 @@ test("reviewer signs in and processes a synthetic queue with keyboard controls",
   await expect(page.getByText("Anu", { exact: true })).toBeVisible();
   await expect(page.getByText("2 pending")).toBeVisible();
   expect(
+    (
+      await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+  expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
@@ -38,11 +45,12 @@ test("reviewer signs in and processes a synthetic queue with keyboard controls",
   const approveBox = await page
     .getByRole("button", { name: "Approve", exact: true })
     .boundingBox();
-  expect(approveBox!.y + approveBox!.height).toBeLessThan(1080);
+  if (testInfo.project.name === "desktop")
+    expect(approveBox!.y + approveBox!.height).toBeLessThan(1080);
   await page.keyboard.press("ArrowRight");
   await expect(page.getByAltText("Profile photo 2")).toBeVisible();
   await page.screenshot({
-    path: "test-results/reviewer-desktop.png",
+    path: `test-results/reviewer-${testInfo.project.name}.png`,
     fullPage: true,
   });
   await page.keyboard.press("a");
@@ -64,6 +72,14 @@ test("reviewer signs in and processes a synthetic queue with keyboard controls",
     session: Object.values(sessionStorage),
   }));
   expect(JSON.stringify(stored)).not.toContain("token=");
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(page).toHaveURL(/\/admin\/verifications\/login$/);
+  const secondTab = await page.context().newPage();
+  await secondTab.goto("/admin/verifications");
+  await secondTab
+    .getByRole("button", { name: "Sign out", exact: true })
+    .click();
+  await expect(secondTab).toHaveURL(/\/admin\/verifications\/login$/);
+  await expect(
+    page.getByText("Your session changed in another tab. Sign in again."),
+  ).toBeVisible();
+  await secondTab.close();
 });

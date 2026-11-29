@@ -1,0 +1,55 @@
+// Never inherit project credentials into local build/browser validation.
+import { readFileSync, readdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
+const require = createRequire(import.meta.url);
+const commands = {
+  build: [require.resolve("next/dist/bin/next"), "build"],
+  test: [
+    join(dirname(require.resolve("vitest/package.json")), "vitest.mjs"),
+    "run",
+  ],
+  browser: [require.resolve("@playwright/test/cli"), "test"],
+  start: [require.resolve("next/dist/bin/next"), "start", "--port", "3100"],
+};
+const command = commands[process.argv[2]];
+if (!command) throw Error("Expected build, test, browser or start");
+const env = { ...process.env };
+env.PATH = `${dirname(process.execPath)}${delimiter}${env.PATH ?? ""}`;
+for (const name of readdirSync(".").filter((n) => /^\.env(?:\.|$)/.test(n))) {
+  for (const match of readFileSync(name, "utf8").matchAll(
+    /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm,
+  ))
+    env[match[1]] = "";
+}
+Object.assign(env, {
+  SUPABASE_URL: "http://127.0.0.1:3101",
+  SUPABASE_SECRET_KEY: "ayalvi-e2e-server-only-canary",
+  REVIEW_SUPABASE_URL: "http://127.0.0.1:3101",
+  REVIEW_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture_only",
+  ADMIN_DASHBOARD_PASSWORD: "",
+  RESEND_API_KEY: "",
+  WAITLIST_FROM_EMAIL: "",
+  WAITLIST_PRIVACY_EMAIL_ENABLED: "false",
+  WAITLIST_COLLECTION_ENABLED: "false",
+  AYALVI_LEGAL_INFORMATION_JSON: "",
+  NEXT_PUBLIC_SITE_URL: "http://localhost:3100",
+  NEXT_PUBLIC_ANALYTICS_ENABLED: "false",
+  NEXT_PUBLIC_INSTAGRAM_URL: "",
+  NEXT_PUBLIC_TIKTOK_URL: "",
+  NEXT_PUBLIC_CONTACT_EMAIL: "",
+  NEXT_TELEMETRY_DISABLED: "1",
+});
+// Browser fixtures explicitly opt into synthetic legal/collection configuration
+// in playwright.config.ts. The default build remains closed.
+const child = spawn(process.execPath, [...command, ...process.argv.slice(3)], {
+  env,
+  stdio: "inherit",
+});
+child.on("error", () => {
+  process.exitCode = 1;
+});
+child.on("exit", (code) => {
+  process.exitCode = code ?? 1;
+});

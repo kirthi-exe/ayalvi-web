@@ -197,3 +197,6 @@ it("uses a stable provider idempotency key for the same owned code", async () =>
   await sendWaitlistConfirmation("test@example.test", code);
   expect(mocks.send.mock.calls[0][1]).toEqual(mocks.send.mock.calls[1][1]);
 });
+vi.mock("@/lib/legal/collection", () => ({
+  waitlistCollectionEnabled: () => true,
+}));

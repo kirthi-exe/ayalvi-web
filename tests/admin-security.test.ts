@@ -55,7 +55,9 @@ it("limits password attempts and ignores spoofed IP headers off Vercel", () => {
   let now = 1000;
   const allow = createLoginLimiter(() => now);
   for (let n = 0; n < 5; n++)
-    expect(allow(new Headers({ "x-forwarded-for": String(n) }))).toBe(true);
+    expect(allow(new Headers({ "x-vercel-forwarded-for": String(n) }))).toBe(
+      true,
+    );
   expect(allow(new Headers({ "x-forwarded-for": "new" }))).toBe(false);
   now += 900001;
   expect(allow(new Headers())).toBe(true);
@@ -64,7 +66,9 @@ it("enforces a global ceiling even across platform IPs", () => {
   vi.stubEnv("VERCEL", "1");
   const allow = createLoginLimiter();
   for (let n = 0; n < 30; n++)
-    expect(allow(new Headers({ "x-forwarded-for": String(n) }))).toBe(true);
+    expect(allow(new Headers({ "x-vercel-forwarded-for": String(n) }))).toBe(
+      true,
+    );
   expect(allow(new Headers({ "x-forwarded-for": "31" }))).toBe(false);
 });
 const request = (body: string, origin = "https://ayalvi.test") =>

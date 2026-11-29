@@ -1,5 +1,5 @@
 "use client";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { RecentEntry } from "@/lib/admin/data";
 import {
@@ -22,13 +22,14 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
   const [feedback, setFeedback] = useState("");
   const [failed, setFailed] = useState(false);
   const busy = sending || refreshing;
+  const inFlight = useRef(false);
   const chosen = rows.filter((row) => selected.includes(row.entry_key));
   const allSelected = rows.length > 0 && chosen.length === rows.length;
   function allowed(row: RecentEntry, target: Status) {
     return transitions[row.status as Status]?.includes(target) ?? false;
   }
   async function apply(entries: RecentEntry[], target: Status) {
-    if (busy || !entries.length) return;
+    if (inFlight.current || busy || !entries.length) return;
     if (
       target === "blocked" &&
       !window.confirm(
@@ -36,6 +37,7 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
       )
     )
       return;
+    inFlight.current = true;
     setSending(true);
     setFailed(false);
     setFeedback("Updating status…");
@@ -43,6 +45,7 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
       const response = await fetch("/admin/waitlist/status", {
         method: "POST",
         headers: { "content-type": "application/json" },
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           entries: entries.map((row) => ({
             id: row.entry_key,
@@ -62,6 +65,7 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
       setFailed(true);
       setFeedback("Could not update the selection. Refresh and try again.");
     } finally {
+      inFlight.current = false;
       setSending(false);
     }
   }

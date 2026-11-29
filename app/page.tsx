@@ -1,5 +1,8 @@
 import { WaitlistForm } from "@/components/waitlist/form";
 import { Kolam, PhonePreview } from "@/components/landing/visuals";
+import { waitlistCollectionEnabled } from "@/lib/legal/collection";
+export const dynamic = "force-dynamic";
+export const metadata = { alternates: { canonical: "/" } };
 export default function Home() {
   return (
     <main id="main">
@@ -211,7 +214,7 @@ export default function Home() {
             </div>
             <span className="eyebrow">SWITZERLAND · GERMANY · AUSTRIA</span>
           </div>
-          <WaitlistForm />
+          <WaitlistForm collectionEnabled={waitlistCollectionEnabled()} />
         </div>
       </section>
     </main>

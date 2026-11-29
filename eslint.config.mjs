@@ -7,6 +7,7 @@ export default defineConfig([
   globalIgnores([
     ".next/**",
     ".tools/**",
+    ".audit/**",
     "next-env.d.ts",
     "test-results/**",
     "playwright-report/**",

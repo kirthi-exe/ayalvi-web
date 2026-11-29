@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomBytes } from "node:crypto";
+import { backendFetch } from "./transport";
 export type Purpose = "unsubscribe" | "delete";
 const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
@@ -9,6 +10,7 @@ function db() {
     key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) throw Error("Privacy workflow unavailable");
   return createClient(url, key, {
+    global: { fetch: backendFetch },
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

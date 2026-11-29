@@ -42,6 +42,13 @@ test("admin signs in, shows masked dashboard without overflow and signs out", as
   await expect(
     page.getByRole("heading", { name: "Waitlist overview" }),
   ).toBeVisible();
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
   await expect(
     page
       .getByRole("region", { name: "Recent signups table" })
@@ -108,3 +115,4 @@ test("admin rejects forged and expired sessions through the real route", async (
     expect((await response.text()).includes("te***")).toBe(false);
   }
 });
+import AxeBuilder from "@axe-core/playwright";

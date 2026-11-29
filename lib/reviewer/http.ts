@@ -1,32 +1,8 @@
 import "server-only";
+import { readBoundedBody } from "../security/body";
 export async function readSmallBody(request: Request, limit = 4096) {
-  const reader = request.body?.getReader();
-  if (!reader) return null;
-  try {
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return new TextDecoder().decode(bytes);
-  } catch {
-    return null;
-  } finally {
-    reader.releaseLock();
-  }
+  const result = await readBoundedBody(request, limit);
+  return result.status === 200 ? result.text : null;
 }
 export function privateReply(body: object, status = 200) {
   return Response.json(body, {

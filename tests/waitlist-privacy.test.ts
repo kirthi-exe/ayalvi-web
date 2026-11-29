@@ -122,3 +122,18 @@ it("provider errors are not logged verbatim", async () => {
   expect(log).toHaveBeenCalledWith("waitlist_privacy: delivery_failed");
   expect(JSON.stringify(log.mock.calls)).not.toContain("private-token");
 });
+
+it("malformed JSON is a safe client error and performs no proof work", async () => {
+  const response = await POST(
+    new Request("https://ayalvi.example/api/waitlist/privacy", {
+      method: "POST",
+      headers: {
+        origin: "https://ayalvi.example",
+        "content-type": "application/json",
+      },
+      body: "{",
+    }),
+  );
+  expect(response.status).toBe(400);
+  expect(m.rpc).not.toHaveBeenCalled();
+});

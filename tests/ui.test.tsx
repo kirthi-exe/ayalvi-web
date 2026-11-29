@@ -66,7 +66,7 @@ it("renders core content and the mobile hero CTA", () => {
   ).toBeInTheDocument();
 });
 it("provides accessible labels and feedback", () => {
-  render(<WaitlistForm />);
+  render(<WaitlistForm collectionEnabled />);
   for (const label of [
     "Email address",
     "City / Region",
@@ -92,7 +92,7 @@ it("associates server errors with the field and restores the button", async () =
       }),
     }),
   );
-  render(<WaitlistForm />);
+  render(<WaitlistForm collectionEnabled />);
   fireEvent.submit(screen.getByRole("form"));
   await waitFor(() =>
     expect(screen.getByLabelText("Email address")).toHaveAttribute(

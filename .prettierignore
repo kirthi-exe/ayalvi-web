@@ -1,4 +1,5 @@
 .tools/
+.audit/
 .next/
 node_modules/
 package-lock.json

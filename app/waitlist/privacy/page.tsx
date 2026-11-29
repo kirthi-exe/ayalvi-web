@@ -7,6 +7,7 @@ export default function WaitlistPrivacyPage() {
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   const initialProof = useRef<{ token: string; purpose: string } | null>(null);
+  const inFlight = useRef(false);
   useEffect(() => {
     let active = true;
     const p = new URLSearchParams(location.hash.slice(1));
@@ -30,11 +31,14 @@ export default function WaitlistPrivacyPage() {
   }, []);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       const r = await fetch("/api/waitlist/privacy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify(
           token
             ? { action: "confirm", purpose, token }
@@ -55,11 +59,12 @@ export default function WaitlistPrivacyPage() {
     } catch {
       setMessage("This service is unavailable. Please try again later.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
   return (
-    <main>
+    <main id="main" className="document wrap">
       <h1>Waitlist privacy</h1>
       <p>
         Changes require confirmation from your mailbox. Links expire after 30

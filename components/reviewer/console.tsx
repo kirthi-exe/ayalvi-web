@@ -26,6 +26,7 @@ async function request<T>(action: ReviewAction): Promise<T> {
     body: JSON.stringify(action),
     cache: "no-store",
     credentials: "same-origin",
+    signal: AbortSignal.timeout(25000),
   });
   if (!response.ok) throw new RequestFailure(response.status);
   return response.json();
@@ -63,6 +64,7 @@ export function ReviewerConsole() {
   }, []);
   const failure = useCallback(
     (error: unknown) => {
+      if (!alive.current) return;
       if (
         error instanceof RequestFailure &&
         (error.status === 401 || error.status === 403)
@@ -161,6 +163,19 @@ export function ReviewerConsole() {
     };
   }, [load, failure]);
   useEffect(() => {
+    if (!("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel("ayalvi-reviewer-session");
+    channel.onmessage = (event) => {
+      if (event.data !== "invalidate") return;
+      generation.current++;
+      clear();
+      setDenied(true);
+      setBusy(false);
+      setNotice("Your session changed in another tab. Sign in again.");
+    };
+    return () => channel.close();
+  }, [clear]);
+  useEffect(() => {
     if (!review) return;
     const timer = setTimeout(
       () => {
@@ -213,6 +228,7 @@ export function ReviewerConsole() {
       )
         return;
       lock.current = true;
+      const version = generation.current;
       setBusy(true);
       setRejecting(false);
       setReason("");
@@ -227,11 +243,13 @@ export function ReviewerConsole() {
                 reason_code: chosen!,
               },
         );
+        if (!alive.current || version !== generation.current) return;
         setNotice(
           action === "approve" ? "Review approved." : "Review rejected.",
         );
         await load([item.submission_id]);
       } catch (error) {
+        if (!alive.current || version !== generation.current) return;
         if (
           error instanceof RequestFailure &&
           [404, 409].includes(error.status)
@@ -404,6 +422,7 @@ export function ReviewerConsole() {
                 controls
                 controlsList="nodownload noremoteplayback"
                 disablePictureInPicture
+                disableRemotePlayback
                 playsInline
                 preload="none"
                 onError={mediaError}

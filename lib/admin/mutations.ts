@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
 import { isAdmin } from "./auth";
+import { backendFetch } from "../supabase/transport";
 import { parseStatusAction, type StatusAction } from "./transitions";
 export async function applyStatusAction(action: StatusAction) {
   if (!(await isAdmin()) || !parseStatusAction(action)) return false;
@@ -9,6 +10,7 @@ export async function applyStatusAction(action: StatusAction) {
       key = process.env.SUPABASE_SECRET_KEY;
     if (!url || !key) return false;
     const client = createClient(url, key, {
+      global: { fetch: backendFetch },
       auth: {
         persistSession: false,
         autoRefreshToken: false,

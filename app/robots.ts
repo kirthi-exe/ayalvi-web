@@ -5,7 +5,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      disallow: ["/admin/", "/api/", "/ref/", "/waitlist/success"],
+      disallow: ["/admin", "/api/", "/ref/", "/waitlist/"],
     },
     sitemap: new URL("/sitemap.xml", siteUrl).href,
   };

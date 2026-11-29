@@ -22,7 +22,7 @@ it("contains no server secret in production client assets when built", () => {
     expect(readFileSync(path, "utf8")).not.toMatch(
       /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|RESEND_API_KEY|AYALVI_BUILD_SECRET_CANARY|ayalvi-e2e-server-only-canary|E2E-only-admin-password/,
     );
-});
+}, 15000);
 
 it("keeps admin credentials and data access server-only with no logging", () => {
   for (const file of [

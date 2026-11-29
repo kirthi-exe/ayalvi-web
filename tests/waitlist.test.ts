@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("next/server", () => ({ after: vi.fn() }));
+vi.mock("@/lib/legal/collection", () => ({
+  waitlistCollectionEnabled: () => true,
+}));
 vi.mock("@/lib/validation/abuse", () => ({
   verifyAbuseProtection: vi.fn(async () => true),
 }));

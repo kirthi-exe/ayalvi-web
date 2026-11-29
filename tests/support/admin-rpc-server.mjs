@@ -3,11 +3,27 @@ import { reviewerFixture } from "./reviewer-fixture.mjs";
 import { createServer } from "node:http";
 import { adminFixture } from "./admin-fixture.ts";
 const fixture = structuredClone(adminFixture);
+const registrations = new Set();
 createServer(async (req, res) => {
   if (await reviewerFixture(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200);
     res.end("ok");
+    return;
+  }
+  if (req.url === "/rest/v1/rpc/join_waitlist" && req.method === "POST") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const email = JSON.parse(body).p_entry.email;
+    const exists = registrations.has(email);
+    registrations.add(email);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(exists ? null : "123456ABCD"));
+    return;
+  }
+  if (req.url === "/testing/waitlist-count") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ count: registrations.size }));
     return;
   }
   if (

@@ -60,6 +60,7 @@ export async function callReviewer(token: string, action: ReviewAction) {
           : action,
       ),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(20000),
     },
   );

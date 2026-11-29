@@ -1,3 +1,4 @@
+import { readBoundedBody } from "@/lib/security/body";
 import { after } from "next/server";
 import { verifyAbuseProtection } from "@/lib/validation/abuse";
 import {
@@ -20,27 +21,14 @@ export async function POST(request: Request) {
   if (process.env.WAITLIST_PRIVACY_EMAIL_ENABLED !== "true") return reply(503);
   try {
     if (!(await verifyAbuseProtection(request))) return reply(429);
-    const reader = request.body?.getReader();
-    if (!reader) return reply(400);
-    let size = 0;
-    const chunks: Uint8Array[] = [];
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > 1024) {
-        await reader.cancel();
-        return reply(413);
-      }
-      chunks.push(value);
+    const raw = await readBoundedBody(request, 1024);
+    if (raw.status !== 200) return reply(raw.status);
+    let body;
+    try {
+      body = JSON.parse(raw.text);
+    } catch {
+      return reply(400);
     }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const c of chunks) {
-      bytes.set(c, offset);
-      offset += c.length;
-    }
-    const body = JSON.parse(new TextDecoder().decode(bytes));
     if (!body || typeof body !== "object" || Array.isArray(body))
       return reply(400);
     if (body.purpose !== "unsubscribe" && body.purpose !== "delete")
