@@ -28,6 +28,9 @@ Object.assign(env, {
   SUPABASE_SECRET_KEY: "ayalvi-e2e-server-only-canary",
   REVIEW_SUPABASE_URL: "http://127.0.0.1:3101",
   REVIEW_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture_only",
+  REVIEW_SESSION_ENCRYPTION_KEY: Buffer.from(
+    "ayalvi-fixture-session-key-only!",
+  ).toString("base64url"),
   ADMIN_DASHBOARD_PASSWORD: "",
   RESEND_API_KEY: "",
   WAITLIST_FROM_EMAIL: "",

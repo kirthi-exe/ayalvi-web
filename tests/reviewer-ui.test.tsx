@@ -1,5 +1,11 @@
 import { StrictMode } from "react";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  act,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { ReviewerConsole } from "@/components/reviewer/console";
 const id = "00000000-0000-4000-8000-000000000001",
@@ -31,10 +37,19 @@ Object.defineProperty(HTMLDialogElement.prototype, "close", {
 });
 let queue: ReturnType<typeof make>[];
 beforeEach(() => {
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      postMessage = vi.fn();
+      close = vi.fn();
+    },
+  );
   queue = [make(), make(id2)];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url, init) => {
+      if (String(_url).endsWith("/session/refresh"))
+        return Response.json({ next: "review" });
       const body = JSON.parse(init.body);
       if (body.action === "list")
         return Response.json({ reviews: queue, more_possible: false });
@@ -67,7 +82,7 @@ afterEach(() => {
 async function ready() {
   const view = render(
     <StrictMode>
-      <ReviewerConsole />
+      <ReviewerConsole context="synthetic-view" />
     </StrictMode>,
   );
   await screen.findByText("Anu");
@@ -103,7 +118,7 @@ it("loads pending count and minimal review details without identity fields", asy
 });
 it("renders empty queue", async () => {
   queue = [];
-  render(<ReviewerConsole />);
+  render(<ReviewerConsole context="synthetic-view" />);
   expect(await screen.findByText("No pending reviews")).toBeVisible();
   expect(screen.getByText("0 pending")).toBeVisible();
 });
@@ -167,11 +182,21 @@ it("ignores shortcuts while typing and prevents double submission while loading"
   fireEvent.keyDown(input, { key: "a" });
   expect(queue).toHaveLength(2);
   input.remove();
-  vi.mocked(fetch).mockImplementationOnce(() => new Promise(() => {}));
+  let complete!: (value: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        complete = resolve;
+      }),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
   fireEvent.keyDown(document.body, { key: "r" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await waitFor(() => expect(complete).toBeTypeOf("function"));
+  await act(async () => {
+    complete(Response.json({ finalized: true }));
+  });
 });
 it("handles already-reviewed item and moves safely to the next", async () => {
   await ready();
@@ -208,7 +233,7 @@ it("clears media on expired session and gives neutral network errors", async () 
 it("expires signed media after five minutes", async () => {
   vi.useFakeTimers();
   await act(async () => {
-    render(<ReviewerConsole />);
+    render(<ReviewerConsole context="synthetic-view" />);
   });
   expect(screen.getByText("Anu")).toBeVisible();
   await act(async () => {
@@ -218,12 +243,13 @@ it("expires signed media after five minutes", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("Media links expired");
 });
 
-it("network failures show a neutral message without losing the current item", async () => {
+it("network failures clear sensitive state and show a neutral message", async () => {
   await ready();
   vi.mocked(fetch).mockRejectedValueOnce(new Error("private-url-token"));
   fireEvent.keyDown(document.body, { key: "a" });
   await screen.findByText("Could not load or save this review. Try again.");
-  expect(screen.getByText("Anu")).toBeVisible();
+  expect(screen.queryByText("Anu")).toBeNull();
+  expect(document.querySelector("video")).toBeNull();
   expect(document.body.textContent).not.toContain("private-url-token");
 });
 
@@ -237,6 +263,7 @@ it("a late decision response cannot reload media after the tab was hidden", asyn
       }),
   );
   fireEvent.click(screen.getByRole("button", { name: /^Approve$/ }));
+  await waitFor(() => expect(resolve).toBeTypeOf("function"));
   const calls = vi.mocked(fetch).mock.calls.length;
   fireEvent(window, new Event("pagehide"));
   expect(document.querySelector("video")).toBeNull();
@@ -256,6 +283,7 @@ it("session invalidation in another tab clears media and disables decisions", as
     class {
       onmessage?: (e: { data: string }) => void;
       close = vi.fn();
+      postMessage = vi.fn();
       constructor() {
         channels.push(this);
       }

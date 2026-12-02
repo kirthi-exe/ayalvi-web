@@ -31,7 +31,7 @@ export function reviewerConfig() {
   if (!publicKey) throw new Error("Reviewer unavailable");
   return { url: url.origin, key };
 }
-export function reviewerClient() {
+export function reviewerClient(token?: string) {
   const { url, key } = reviewerConfig();
   return createClient(url, key, {
     auth: {
@@ -40,6 +40,7 @@ export function reviewerClient() {
       detectSessionInUrl: false,
     },
     global: {
+      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
       fetch: (input, init) =>
         fetch(input, {
           ...init,

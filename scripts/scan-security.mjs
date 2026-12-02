@@ -15,7 +15,9 @@ for (const file of readdirSync(".").filter((f) => /^\.env(?:\.|$)/.test(f))) {
     if (
       match &&
       !match[1].startsWith("NEXT_PUBLIC_") &&
-      /SECRET|PASSWORD|RESEND_API_KEY|PRIVATE_KEY/.test(match[1])
+      /SECRET|PASSWORD|RESEND_API_KEY|PRIVATE_KEY|REVIEW_SESSION_ENCRYPTION_KEY/.test(
+        match[1],
+      )
     ) {
       const value = match[2].replace(/^['"]|['"]$/g, "");
       if (value.length >= 16) secrets.push(value);
@@ -35,7 +37,7 @@ const inspect = (file, browser = false) => {
     failures.push({ file, category: "privileged_credential" });
   if (
     browser &&
-    /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|RESEND_API_KEY|ayalvi-e2e-server-only-canary|E2E-only-admin-password|[A-Z]:[\\/]Users[\\/]/i.test(
+    /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|RESEND_API_KEY|ayalvi-e2e-server-only-canary|E2E-only-admin-password|[A-Z]:[\\/]Users[\\/]/i.test(
       source,
     )
   )

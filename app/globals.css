@@ -1317,6 +1317,20 @@ p {
   color: var(--burgundy);
   border: 1px solid var(--burgundy);
 }
+.reviewer-mfa-setup {
+  margin-block: 1.5rem;
+}
+.reviewer-mfa-setup img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: white;
+}
+.reviewer-setup-key {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 @media (max-width: 800px) {
   .reviewer-grid {
     grid-template-columns: minmax(0, 1fr);

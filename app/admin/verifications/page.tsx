@@ -1,10 +1,16 @@
 import { redirect } from "next/navigation";
 import { reviewerAccess } from "@/lib/reviewer/auth";
 import { ReviewerConsole } from "@/components/reviewer/console";
+import { sessionContext } from "@/lib/reviewer/session";
+import { ReviewerSessionGate } from "@/components/reviewer/session-gate";
 export const runtime = "nodejs";
 export default async function Verifications() {
   const access = await reviewerAccess();
   if (access.kind === "unauthorized") redirect("/admin/verifications/login");
+  if (access.kind === "mfa") redirect("/admin/verifications/mfa");
+  const context = sessionContext(access.session);
+  if (access.kind === "refresh")
+    return <ReviewerSessionGate context={context} />;
   if (access.kind !== "authorized")
     return (
       <main id="main" className="document wrap">
@@ -19,6 +25,7 @@ export default async function Verifications() {
             : "Please try again later."}
         </p>
         <form method="post" action="/admin/verifications/logout">
+          <input type="hidden" name="context" value={context} />
           <button className="button">Return to sign in</button>
         </form>
       </main>
@@ -28,10 +35,11 @@ export default async function Verifications() {
       <nav aria-label="Reviewer navigation">
         <span>Internal review</span>
         <form method="post" action="/admin/verifications/logout">
+          <input type="hidden" name="context" value={context} />
           <button className="button small">Sign out</button>
         </form>
       </nav>
-      <ReviewerConsole />
+      <ReviewerConsole context={context} />
     </main>
   );
 }

@@ -14,24 +14,17 @@ import {
   type ReviewAction,
   type ReviewSummary,
 } from "@/lib/reviewer/contract";
-class RequestFailure extends Error {
-  constructor(public status: number) {
-    super("Request unavailable");
-  }
-}
-async function request<T>(action: ReviewAction): Promise<T> {
-  const response = await fetch("/admin/verifications/review", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(action),
-    cache: "no-store",
-    credentials: "same-origin",
-    signal: AbortSignal.timeout(25000),
-  });
-  if (!response.ok) throw new RequestFailure(response.status);
-  return response.json();
-}
-export function ReviewerConsole() {
+import {
+  reviewerRequest,
+  ReviewerRequestFailure as RequestFailure,
+  invalidateReviewerTabs,
+} from "./session-client";
+export function ReviewerConsole({ context }: { context: string }) {
+  const request = useCallback(
+    <T,>(action: ReviewAction) =>
+      reviewerRequest<T>("/admin/verifications/review", action, context),
+    [context],
+  );
   const [review, setReview] = useState<Review | null>(null),
     [count, setCount] = useState<number | null>(null),
     [more, setMore] = useState(false),
@@ -52,6 +45,7 @@ export function ReviewerConsole() {
     rejectButton = useRef<HTMLButtonElement>(null);
   const clear = useCallback(() => {
     current.current = null;
+    currentId.current = null;
     setReview(null);
     setPhoto(0);
   }, []);
@@ -65,12 +59,21 @@ export function ReviewerConsole() {
   const failure = useCallback(
     (error: unknown) => {
       if (!alive.current) return;
+      generation.current++;
+      clear();
+      setCount(null);
+      setMore(false);
+      setRejecting(false);
+      setReason("");
       if (
         error instanceof RequestFailure &&
-        (error.status === 401 || error.status === 403)
+        (error.status === 401 ||
+          error.status === 403 ||
+          error.code === "reviewer_context_changed")
       ) {
         clear();
         setDenied(true);
+        invalidateReviewerTabs();
         setNotice(
           error.status === 401
             ? "Your session expired. Sign in again."
@@ -125,7 +128,7 @@ export function ReviewerConsole() {
       if (candidates.length)
         setNotice("The queue changed. Refresh to continue.");
     },
-    [clear, show],
+    [clear, show, request],
   );
   const refresh = useCallback(async () => {
     if (lock.current || denied) return;
@@ -163,23 +166,40 @@ export function ReviewerConsole() {
     };
   }, [load, failure]);
   useEffect(() => {
-    if (!("BroadcastChannel" in window)) return;
-    const channel = new BroadcastChannel("ayalvi-reviewer-session");
-    channel.onmessage = (event) => {
-      if (event.data !== "invalidate") return;
+    const invalidate = () => {
       generation.current++;
       clear();
+      setCount(null);
+      setMore(false);
+      setRejecting(false);
+      setReason("");
       setDenied(true);
       setBusy(false);
       setNotice("Your session changed in another tab. Sign in again.");
     };
-    return () => channel.close();
+    const channel =
+      "BroadcastChannel" in window
+        ? new BroadcastChannel("ayalvi-reviewer-session")
+        : null;
+    if (channel)
+      channel.onmessage = (event) => {
+        if (event.data === "invalidate") invalidate();
+      };
+    window.addEventListener("ayalvi-reviewer-invalidate", invalidate);
+    return () => {
+      channel?.close();
+      window.removeEventListener("ayalvi-reviewer-invalidate", invalidate);
+    };
   }, [clear]);
   useEffect(() => {
     if (!review) return;
     const timer = setTimeout(
       () => {
         clear();
+        setCount(null);
+        setMore(false);
+        setRejecting(false);
+        setReason("");
         setExpired(true);
         setNotice("Media links expired. Refresh the review to continue.");
       },
@@ -192,12 +212,20 @@ export function ReviewerConsole() {
       if (document.visibilityState === "hidden") {
         generation.current++;
         clear();
+        setCount(null);
+        setMore(false);
+        setRejecting(false);
+        setReason("");
         setExpired(true);
       }
     };
     const pagehide = () => {
       generation.current++;
       clear();
+      setCount(null);
+      setMore(false);
+      setRejecting(false);
+      setReason("");
       setExpired(true);
     };
     document.addEventListener("visibilitychange", hide);
@@ -211,6 +239,27 @@ export function ReviewerConsole() {
     if (rejecting) dialog.current?.showModal();
     else dialog.current?.close();
   }, [rejecting]);
+  useEffect(() => {
+    const check = async () => {
+      if (document.visibilityState === "hidden" || denied) return;
+      const version = generation.current;
+      try {
+        await reviewerRequest(
+          "/admin/verifications/session/refresh",
+          {},
+          context,
+        );
+      } catch (error) {
+        if (alive.current && version === generation.current) failure(error);
+      }
+    };
+    const timer = setInterval(() => void check(), 60000);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [context, denied, failure]);
   const closeDialog = () => {
     setRejecting(false);
     setReason("");
@@ -266,7 +315,7 @@ export function ReviewerConsole() {
         if (alive.current) setBusy(false);
       }
     },
-    [denied, expired, failure, load],
+    [denied, expired, failure, load, request],
   );
   const move = useCallback((direction: number) => {
     const n = current.current?.profile_photo_signed_urls.length || 0;
@@ -350,7 +399,9 @@ export function ReviewerConsole() {
         {notice}
       </p>
       {denied ? (
-        <a href="/admin/verifications/login">Sign in again</a>
+        <a href="/admin/verifications/mfa">
+          Check your session or sign in again
+        </a>
       ) : review ? (
         <>
           <div className="reviewer-grid">

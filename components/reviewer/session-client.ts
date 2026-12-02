@@ -1,0 +1,84 @@
+"use client";
+export class ReviewerRequestFailure extends Error {
+  constructor(
+    public status: number,
+    public code?: string,
+    public safeMessage?: string,
+  ) {
+    super("Reviewer request unavailable");
+  }
+}
+let pending: Promise<unknown> = Promise.resolve();
+export async function reviewerLock<T>(operation: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks)
+    return navigator.locks.request("ayalvi-reviewer-mutation", operation);
+  const next = pending.then(operation, operation);
+  pending = next.catch(() => undefined);
+  return next;
+}
+export function invalidateReviewerTabs() {
+  window.dispatchEvent(new Event("ayalvi-reviewer-invalidate"));
+  if ("BroadcastChannel" in window) {
+    const channel = new BroadcastChannel("ayalvi-reviewer-session");
+    channel.postMessage("invalidate");
+    channel.close();
+  }
+}
+async function send(path: string, body: object, context: string) {
+  const started = Date.now();
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Reviewer-Context": context,
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+    credentials: "same-origin",
+    signal: AbortSignal.timeout(25000),
+  });
+  let data: Record<string, unknown> = {};
+  try {
+    data = await response.json();
+  } catch {
+    /* Preserve status handling for an empty failure response. */
+  }
+  if (!response.ok)
+    throw new ReviewerRequestFailure(
+      response.status,
+      typeof data.code === "string" ? data.code : undefined,
+      typeof data.message === "string" ? data.message : undefined,
+    );
+  if (
+    path === "/admin/verifications/review" &&
+    "action" in body &&
+    body.action === "get" &&
+    typeof data.expires_in_seconds === "number"
+  ) {
+    const remaining =
+      data.expires_in_seconds - Math.ceil((Date.now() - started) / 1000);
+    if (remaining <= 0) throw new ReviewerRequestFailure(409);
+    data.expires_in_seconds = remaining;
+  }
+  return data;
+}
+export async function reviewerRequest<T>(
+  path: string,
+  body: object,
+  context: string,
+): Promise<T> {
+  return reviewerLock(async () => {
+    try {
+      return (await send(path, body, context)) as T;
+    } catch (error) {
+      if (
+        error instanceof ReviewerRequestFailure &&
+        error.code === "reviewer_refresh_required"
+      ) {
+        await send("/admin/verifications/session/refresh", {}, context);
+        return (await send(path, body, context)) as T;
+      }
+      throw error;
+    }
+  });
+}

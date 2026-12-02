@@ -1,61 +1,50 @@
 import { reviewerAccess } from "@/lib/reviewer/auth";
 import { sameOrigin } from "@/lib/admin/http";
-import { readSmallBody, privateReply } from "@/lib/reviewer/http";
+import { readSmallBody } from "@/lib/reviewer/http";
 import { parseReviewAction } from "@/lib/reviewer/contract";
-import { callReviewer, ReviewFailure } from "@/lib/reviewer/edge";
+import { callReviewer } from "@/lib/reviewer/edge";
 import { createLoginLimiter } from "@/lib/admin/rate-limit";
+import {
+  accessError,
+  reviewerError,
+  reviewerReply,
+} from "@/lib/reviewer/responses";
+import { sessionContext } from "@/lib/reviewer/session";
 const allowed = createLoginLimiter(Date.now, { client: 120, global: 1000 });
 export const runtime = "nodejs";
 export async function POST(request: Request) {
   if (!sameOrigin(request))
-    return privateReply({ message: "Request not permitted." }, 403);
+    return reviewerReply({ message: "Request not permitted." }, 403);
   if (!allowed(request.headers))
-    return privateReply({ message: "Please try again later." }, 429);
+    return reviewerReply({ message: "Please try again later." }, 429);
   const access = await reviewerAccess();
-  if (access.kind !== "authorized")
-    return privateReply(
+  if (access.kind !== "authorized") return accessError(access);
+  if (
+    request.headers.get("x-reviewer-context") !== sessionContext(access.session)
+  )
+    return reviewerReply(
       {
-        message:
-          access.kind === "forbidden"
-            ? "Reviewer access required."
-            : access.kind === "unauthorized"
-              ? "Please sign in again."
-              : "Review is unavailable.",
+        code: "reviewer_context_changed",
+        message: "Your session changed. Reload this page.",
       },
-      access.kind === "forbidden"
-        ? 403
-        : access.kind === "unauthorized"
-          ? 401
-          : 503,
+      409,
     );
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
-    return privateReply({ message: "Invalid request." }, 400);
+    return reviewerReply({ message: "Invalid request." }, 400);
   try {
     const raw = await readSmallBody(request);
-    if (raw === null) return privateReply({ message: "Invalid request." }, 400);
+    if (raw === null)
+      return reviewerReply({ message: "Invalid request." }, 400);
     let data: unknown;
     try {
       data = JSON.parse(raw);
     } catch {
-      return privateReply({ message: "Invalid request." }, 400);
+      return reviewerReply({ message: "Invalid request." }, 400);
     }
     const action = parseReviewAction(data);
-    if (!action) return privateReply({ message: "Invalid request." }, 400);
-    return privateReply(await callReviewer(access.token, action));
+    if (!action) return reviewerReply({ message: "Invalid request." }, 400);
+    return reviewerReply(await callReviewer(access.token, action));
   } catch (error) {
-    const status = error instanceof ReviewFailure ? error.status : 503;
-    return privateReply(
-      {
-        message:
-          status === 401
-            ? "Please sign in again."
-            : status === 403
-              ? "Reviewer access required."
-              : status === 404 || status === 409
-                ? "This review is no longer pending."
-                : "Review is unavailable. Try again.",
-      },
-      status,
-    );
+    return reviewerError(error, access.session);
   }
 }

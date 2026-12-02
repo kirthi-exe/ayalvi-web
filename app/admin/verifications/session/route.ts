@@ -2,7 +2,15 @@ import { NextResponse } from "next/server";
 import { sameOrigin } from "@/lib/admin/http";
 import { createLoginLimiter } from "@/lib/admin/rate-limit";
 import { reviewerClient } from "@/lib/reviewer/client";
-import { reviewerCookie, reviewerCookieOptions } from "@/lib/reviewer/auth";
+import {
+  newSession,
+  readReviewerSession,
+  writeReviewerSession,
+} from "@/lib/reviewer/session";
+import {
+  authorizeReviewerToken,
+  verifyReviewerIdentity,
+} from "@/lib/reviewer/auth";
 import { readSmallBody } from "@/lib/reviewer/http";
 const allowed = createLoginLimiter();
 export const runtime = "nodejs";
@@ -79,19 +87,47 @@ export async function POST(request: Request) {
     if (identityError || !identity.user) return failure("user_fetch_failed");
     if (identity.user.app_metadata?.ayalvi_reviewer !== true)
       return failure("reviewer_role_missing");
-    if (data.session.access_token.length > 3800)
-      return failure("session_token_too_large");
     const remaining = Math.min(
       3600,
       (data.session.expires_at || 0) - Math.floor(Date.now() / 1000),
     );
     if (remaining <= 0) return failure("session_expired");
     stage = "session_cookie_failed";
-    const result = response("/admin/verifications");
-    result.cookies.set(reviewerCookie(), data.session.access_token, {
-      ...reviewerCookieOptions(),
-      maxAge: remaining,
-    });
+    const previous = await readReviewerSession();
+    const session = newSession(data.session);
+    const verified = await verifyReviewerIdentity(session);
+    session.elevated = verified.aal === "aal2";
+    if (session.elevated) await authorizeReviewerToken(session.access);
+    const result = response(
+      session.elevated ? "/admin/verifications" : "/admin/verifications/mfa",
+    );
+    await writeReviewerSession(result, session, true);
+    if (previous) {
+      // Account switching also attempts to revoke the replaced provider session.
+      try {
+        const { reviewerConfig } = await import("@/lib/reviewer/client");
+        const { url, key } = reviewerConfig();
+        const revoked = await fetch(`${url}/auth/v1/logout?scope=local`, {
+          method: "POST",
+          headers: { apikey: key, Authorization: `Bearer ${previous.access}` },
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!revoked.ok)
+          result.headers.set(
+            "Location",
+            new URL("/admin/verifications/mfa?logout_warning=1", request.url)
+              .href,
+          );
+      } catch {
+        result.headers.set(
+          "Location",
+          new URL("/admin/verifications/mfa?logout_warning=1", request.url)
+            .href,
+        );
+      }
+    }
     console.info("REVIEW_LOGIN_OK");
     return result;
   } catch {

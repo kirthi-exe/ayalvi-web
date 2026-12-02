@@ -26,6 +26,46 @@ test("reviewer signs in and processes a synthetic queue with keyboard controls",
     .getByLabel("Password", { exact: true })
     .fill("reviewer-fixture-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/verifications\/mfa$/);
+  const cookieValues = JSON.stringify(await page.context().cookies());
+  expect(cookieValues).not.toContain("fixture-refresh");
+  expect(await page.locator("video").count()).toBe(0);
+  const context = await page.locator('input[name="context"]').inputValue();
+  const denied = await page.request.post("/admin/verifications/review", {
+    data: { action: "list" },
+    headers: { origin: "http://localhost:3100", "x-reviewer-context": context },
+  });
+  expect(denied.status()).toBe(403);
+  expect((await denied.json()).code).toBe("reviewer_mfa_required");
+  await page.getByRole("button", { name: "Start authenticator setup" }).click();
+  await expect(
+    page.getByRole("img", {
+      name: "Scan this QR code with your authenticator app",
+    }),
+  ).toBeVisible();
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.getByLabel("Authenticator code", { exact: true }).fill("000000");
+  await page
+    .getByRole("button", { name: "Verify authenticator", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText(
+    "That code could not be verified",
+  );
+  await page.getByLabel("Authenticator code", { exact: true }).fill("123456");
+  await page
+    .getByRole("button", { name: "Verify authenticator", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/admin\/verifications$/);
   await expect(page.getByText("Anu", { exact: true })).toBeVisible();
   await expect(page.getByText("2 pending")).toBeVisible();

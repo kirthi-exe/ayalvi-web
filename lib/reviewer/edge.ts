@@ -1,11 +1,8 @@
 import "server-only";
 import { reviewerConfig } from "./client";
 import type { ReviewAction, ReviewSummary } from "./contract";
-export class ReviewFailure extends Error {
-  constructor(public status: number) {
-    super("Review unavailable");
-  }
-}
+import { backendFailure, ReviewFailure } from "./failure";
+export { ReviewFailure } from "./failure";
 function summary(value: unknown): ReviewSummary {
   if (!value || typeof value !== "object") throw new ReviewFailure(503);
   const row = value as Record<string, unknown>;
@@ -64,10 +61,7 @@ export async function callReviewer(token: string, action: ReviewAction) {
       signal: AbortSignal.timeout(20000),
     },
   );
-  if (!response.ok)
-    throw new ReviewFailure(
-      [401, 403, 404, 409].includes(response.status) ? response.status : 503,
-    );
+  if (!response.ok) throw await backendFailure(response);
   const data = await response.json();
   if (action.action === "list") {
     if (!Array.isArray(data.reviews) || data.reviews.length > 100)

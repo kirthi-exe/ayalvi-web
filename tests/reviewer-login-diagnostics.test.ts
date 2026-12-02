@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   signin: vi.fn(),
   user: vi.fn(),
   options: vi.fn(),
+  write: vi.fn(),
 }));
 vi.mock("@/lib/admin/rate-limit", () => ({
   createLoginLimiter: () => mocks.allowed,
@@ -16,8 +17,17 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 vi.mock("@/lib/reviewer/auth", () => ({
-  reviewerCookie: () => "reviewer-test",
-  reviewerCookieOptions: mocks.options,
+  verifyReviewerIdentity: async () => ({ aal: "aal1" }),
+  authorizeReviewerToken: vi.fn(),
+}));
+vi.mock("@/lib/reviewer/session", () => ({
+  readReviewerSession: async () => null,
+  newSession: (session: object) => ({
+    ...session,
+    access: "private-access-token",
+    elevated: false,
+  }),
+  writeReviewerSession: mocks.write,
 }));
 import { POST } from "@/app/admin/verifications/session/route";
 const session = () => ({
@@ -49,6 +59,17 @@ beforeEach(() => {
     },
     error: null,
   });
+  mocks.write.mockImplementation(
+    async (response: {
+      cookies: { set: (name: string, value: string, options: object) => void };
+    }) => {
+      response.cookies.set("reviewer-test", "encrypted-session", {
+        httpOnly: true,
+        secure: true,
+        sameSite: "strict",
+      });
+    },
+  );
   mocks.options.mockReturnValue({
     httpOnly: true,
     secure: true,
@@ -73,7 +94,6 @@ it.each([
   "session_missing",
   "user_fetch_failed",
   "reviewer_role_missing",
-  "session_token_too_large",
   "session_expired",
   "session_cookie_failed",
 ])(
@@ -121,7 +141,7 @@ it.each([
         error: null,
       });
     if (reason === "session_cookie_failed")
-      mocks.options.mockImplementation(() => {
+      mocks.write.mockImplementation(() => {
         throw new Error("private-cookie-detail");
       });
     const response = await POST(req);
@@ -150,10 +170,10 @@ it.each(["signin", "user"] as const)(
 it("logs only success after creating the authorized cookie", async () => {
   const response = await POST(request());
   expect(response.headers.get("location")).toBe(
-    "https://web.test/admin/verifications",
+    "https://web.test/admin/verifications/mfa",
   );
   expect(response.cookies.get("reviewer-test")?.value).toBe(
-    "private-access-token",
+    "encrypted-session",
   );
   expect(console.info).toHaveBeenCalledExactlyOnceWith("REVIEW_LOGIN_OK");
   expect(console.warn).not.toHaveBeenCalled();

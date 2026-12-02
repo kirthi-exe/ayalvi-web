@@ -13,14 +13,14 @@ it("guards database code with server-only and no public secret variable", () => 
   );
   for (const path of [...files("components"), ...files("lib/analytics")])
     expect(readFileSync(path, "utf8")).not.toMatch(
-      /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|RESEND_API_KEY|service_role/,
+      /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|RESEND_API_KEY|service_role/,
     );
 });
 it("contains no server secret in production client assets when built", () => {
   if (!existsSync(".next/static")) return;
   for (const path of files(".next/static").filter((p) => p.endsWith(".js")))
     expect(readFileSync(path, "utf8")).not.toMatch(
-      /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|RESEND_API_KEY|AYALVI_BUILD_SECRET_CANARY|ayalvi-e2e-server-only-canary|E2E-only-admin-password/,
+      /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|RESEND_API_KEY|AYALVI_BUILD_SECRET_CANARY|ayalvi-e2e-server-only-canary|E2E-only-admin-password/,
     );
 }, 15000);
 
