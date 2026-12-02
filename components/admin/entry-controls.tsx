@@ -2,6 +2,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { RecentEntry } from "@/lib/admin/data";
+import { retryMessage, retrySeconds } from "@/lib/security/retry";
 import {
   transitions,
   actionLabels,
@@ -23,13 +24,21 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
   const [failed, setFailed] = useState(false);
   const busy = sending || refreshing;
   const inFlight = useRef(false);
+  const retryAt = useRef(0);
   const chosen = rows.filter((row) => selected.includes(row.entry_key));
   const allSelected = rows.length > 0 && chosen.length === rows.length;
   function allowed(row: RecentEntry, target: Status) {
     return transitions[row.status as Status]?.includes(target) ?? false;
   }
-  async function apply(entries: RecentEntry[], target: Status) {
+  async function handleApply(entries: RecentEntry[], target: Status) {
     if (inFlight.current || busy || !entries.length) return;
+    // eslint-disable-next-line react-hooks/purity -- This async action runs only from onClick handlers, never during render.
+    const remaining = Math.ceil((retryAt.current - Date.now()) / 1000);
+    if (remaining > 0) {
+      setFailed(true);
+      setFeedback(retryMessage(remaining));
+      return;
+    }
     if (
       target === "blocked" &&
       !window.confirm(
@@ -55,6 +64,16 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
           ...(target === "blocked" ? { confirmed_block: true } : {}),
         }),
       });
+      if (response.status === 429) {
+        const retry = retrySeconds(response.headers.get("Retry-After"));
+        // eslint-disable-next-line react-hooks/purity -- Response handling runs after the click's fetch, never during render.
+        if (retry) retryAt.current = Date.now() + retry * 1000;
+        setFailed(true);
+        setFeedback(
+          retry ? retryMessage(retry) : "Please wait before trying again.",
+        );
+        return;
+      }
       if (!response.ok) throw new Error("Unavailable");
       const result = await response.json();
       if (result.success !== true) throw new Error("Unavailable");
@@ -98,7 +117,7 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
               !chosen.length ||
               chosen.some((row) => !allowed(row, target))
             }
-            onClick={() => apply(chosen, target)}
+            onClick={() => handleApply(chosen, target)}
           >
             Bulk {actionLabels[target]}
           </button>
@@ -176,7 +195,7 @@ export function EntryControls({ rows }: { rows: RecentEntry[] }) {
                             className="button small"
                             key={target}
                             disabled={busy}
-                            onClick={() => apply([row], target)}
+                            onClick={() => handleApply([row], target)}
                           >
                             {actionLabels[target]}
                           </button>

@@ -24,6 +24,7 @@ for (const name of readdirSync(".").filter((n) => /^\.env(?:\.|$)/.test(n))) {
     env[match[1]] = "";
 }
 Object.assign(env, {
+  WEBSITE_RATE_LIMIT_HMAC_KEY: Buffer.alloc(32, 7).toString("base64url"),
   SUPABASE_URL: "http://127.0.0.1:3101",
   SUPABASE_SECRET_KEY: "ayalvi-e2e-server-only-canary",
   REVIEW_SUPABASE_URL: "http://127.0.0.1:3101",

@@ -11,14 +11,24 @@ createServer(async (req, res) => {
     res.end("ok");
     return;
   }
-  if (req.url === "/rest/v1/rpc/join_waitlist" && req.method === "POST") {
+  if (
+    req.url === "/rest/v1/rpc/website_consume_budget" &&
+    req.method === "POST"
+  ) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ allowed: true, retry_after_seconds: 0 }));
+    return;
+  }
+  if (
+    req.url === "/rest/v1/rpc/submit_waitlist_private" &&
+    req.method === "POST"
+  ) {
     let body = "";
     for await (const chunk of req) body += chunk;
     const email = JSON.parse(body).p_entry.email;
-    const exists = registrations.has(email);
     registrations.add(email);
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(exists ? null : "123456ABCD"));
+    res.end(JSON.stringify({ status: "received" }));
     return;
   }
   if (req.url === "/testing/waitlist-count") {

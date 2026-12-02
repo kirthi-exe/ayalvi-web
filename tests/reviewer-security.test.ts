@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/security/budget", async (original) => ({
+  ...(await original<object>()),
+  consumeAdmission: vi.fn(async () => {}),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => {
     throw Error("REDIRECT:" + path);
@@ -45,6 +49,7 @@ import {
   type ReviewerSession,
 } from "@/lib/reviewer/session";
 import { NextResponse } from "next/server";
+import { consumeAdmission, BudgetFailure } from "@/lib/security/budget";
 const id = "00000000-0000-4000-8000-000000000001",
   sid = "00000000-0000-4000-8000-000000000002";
 const summary = {
@@ -126,6 +131,7 @@ const claims = (aal = "aal2") => ({
   error: null,
 });
 beforeEach(() => {
+  vi.mocked(consumeAdmission).mockResolvedValue(undefined);
   vi.stubEnv("REVIEW_SUPABASE_URL", "https://review.example");
   vi.stubEnv("REVIEW_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test_only");
   vi.stubEnv(
@@ -729,5 +735,30 @@ it.each([401, 403, 404])(
     expect(res.headers.get("location")).toContain("logout_warning=1");
     accept(res);
     expect(await readReviewerSession()).toBeNull();
+  },
+);
+
+it.each([429, 503] as const)(
+  "shared admission %s prevents login, MFA and refresh Auth work without clearing a valid session",
+  async (status) => {
+    vi.mocked(consumeAdmission).mockRejectedValue(
+      new BudgetFailure(status, status === 429 ? 20 : undefined),
+    );
+    const loginResult = await login(loginReq());
+    expect(loginResult.status).toBe(status);
+    expect(loginResult.headers.get("content-type")).toContain("text/html");
+    expect(mocks.signin).not.toHaveBeenCalled();
+    seed();
+    for (const [handler, path, body] of [
+      [mfa, "mfa/action", { action: "status" }],
+      [refresh, "session/refresh", {}],
+    ] as const) {
+      const result = await handler(req(path, body));
+      expect(result.status).toBe(status);
+      expect(result.headers.get("set-cookie")).toBeNull();
+      expect(mocks.claims).not.toHaveBeenCalled();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      if (status === 429) expect(result.headers.get("retry-after")).toBe("20");
+    }
   },
 );

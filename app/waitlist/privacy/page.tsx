@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
+import { retryMessage, retrySeconds } from "@/lib/security/retry";
 export default function WaitlistPrivacyPage() {
   const [token, setToken] = useState(""),
     [purpose, setPurpose] = useState("unsubscribe"),
@@ -8,6 +9,7 @@ export default function WaitlistPrivacyPage() {
     [busy, setBusy] = useState(false);
   const initialProof = useRef<{ token: string; purpose: string } | null>(null);
   const inFlight = useRef(false);
+  const retryAt = useRef(0);
   useEffect(() => {
     let active = true;
     const p = new URLSearchParams(location.hash.slice(1));
@@ -32,6 +34,11 @@ export default function WaitlistPrivacyPage() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (inFlight.current) return;
+    const remaining = Math.ceil((retryAt.current - Date.now()) / 1000);
+    if (remaining > 0) {
+      setMessage(retryMessage(remaining));
+      return;
+    }
     inFlight.current = true;
     setBusy(true);
     try {
@@ -45,6 +52,14 @@ export default function WaitlistPrivacyPage() {
             : { action: "request", purpose, email },
         ),
       });
+      if (r.status === 429) {
+        const retry = retrySeconds(r.headers.get("Retry-After"));
+        if (retry) retryAt.current = Date.now() + retry * 1000;
+        setMessage(
+          retry ? retryMessage(retry) : "Please wait before trying again.",
+        );
+        return;
+      }
       setMessage(
         r.ok
           ? token

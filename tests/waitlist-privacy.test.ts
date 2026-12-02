@@ -49,7 +49,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
-it("new, existing and throttled mailbox requests have identical responses before DB work", async () => {
+it("existing, absent and mailbox-throttled requests have identical receipts after shared admission", async () => {
   const results = [];
   for (const exists of [true, false, false]) {
     m.rpc.mockResolvedValueOnce({ data: exists, error: null });
@@ -61,8 +61,8 @@ it("new, existing and throttled mailbox requests have identical responses before
       }),
     );
     results.push([r.status, await r.text()]);
-    expect(m.rpc).toHaveBeenCalledTimes(results.length - 1);
-    await m.tasks.shift()!();
+    expect(m.rpc).toHaveBeenCalledTimes(results.length);
+    for (const task of m.tasks.splice(0)) await task();
   }
   expect(results[0]).toEqual(results[1]);
   expect(results[1]).toEqual(results[2]);
@@ -81,6 +81,7 @@ it("confirmation sends only the hash and purpose to the service RPC", async () =
   expect(m.rpc.mock.calls[0][1]).toEqual({
     requested_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
     requested_purpose: "delete",
+    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
   expect(JSON.stringify(m.rpc.mock.calls)).not.toContain("x".repeat(43));
 });
@@ -108,7 +109,17 @@ it("no GET action exists, malformed and cross-origin confirmations cannot consum
 it("body limits, rate budget and default-off prevent work", async () => {
   expect((await POST(request({ padding: "x".repeat(2000) }))).status).toBe(413);
   vi.mocked(verifyAbuseProtection).mockResolvedValue(false);
-  expect((await POST(request({}))).status).toBe(429);
+  expect(
+    (
+      await POST(
+        request({
+          action: "request",
+          purpose: "delete",
+          email: "person@example.test",
+        }),
+      )
+    ).status,
+  ).toBe(429);
   vi.stubEnv("WAITLIST_PRIVACY_EMAIL_ENABLED", "");
   expect((await POST(request({}))).status).toBe(503);
   await sendPrivacyProof("person@example.test", "x".repeat(43), "delete");

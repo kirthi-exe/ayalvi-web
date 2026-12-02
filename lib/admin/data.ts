@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { requireAdmin } from "./auth";
 import { backendFetch } from "../supabase/transport";
 import { parseFilters, type SearchParams } from "./filters";
+import { budgetSubject, BudgetFailure, rpcFailure } from "../security/budget";
 export type Breakdown = { label: string; count: number };
 export type RecentEntry = {
   entry_key: string;
@@ -46,7 +47,10 @@ export type DashboardData = {
     Breakdown[]
   >;
 };
-export async function loadDashboard(query: SearchParams) {
+export async function loadDashboard(
+  query: SearchParams,
+  headers = new Headers(),
+) {
   await requireAdmin();
   const filters = parseFilters(query);
   if (!filters) return { kind: "invalid" as const };
@@ -64,7 +68,9 @@ export async function loadDashboard(query: SearchParams) {
     });
     const { data, error } = await client.rpc("admin_waitlist_dashboard", {
       p_filters: filters,
+      p_subject_hash: budgetSubject("admin_read", headers),
     });
+    if (error) throw rpcFailure(error);
     if (
       error ||
       !data?.overview ||
@@ -75,7 +81,9 @@ export async function loadDashboard(query: SearchParams) {
     )
       throw new Error("Unavailable");
     return { kind: "ready" as const, filters, data: data as DashboardData };
-  } catch {
+  } catch (error) {
+    if (error instanceof BudgetFailure && error.status === 429)
+      return { kind: "throttled" as const, retryAfter: error.retryAfter };
     return { kind: "unavailable" as const };
   }
 }

@@ -30,6 +30,7 @@ export default defineConfig({
     {
       command: "npm run start -- --port 3102",
       env: {
+        WEBSITE_RATE_LIMIT_HMAC_KEY: Buffer.alloc(32, 7).toString("base64url"),
         ADMIN_DASHBOARD_PASSWORD: "",
         RESEND_API_KEY: "",
         WAITLIST_FROM_EMAIL: "",
@@ -47,6 +48,7 @@ export default defineConfig({
     {
       command: "npm run start -- --port 3100",
       env: {
+        WEBSITE_RATE_LIMIT_HMAC_KEY: Buffer.alloc(32, 7).toString("base64url"),
         ADMIN_DASHBOARD_PASSWORD: adminTestPassword,
         WAITLIST_COLLECTION_ENABLED: "true",
         WAITLIST_PRIVACY_EMAIL_ENABLED: "false",

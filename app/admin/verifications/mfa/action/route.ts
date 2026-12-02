@@ -1,5 +1,6 @@
 import { sameOrigin } from "@/lib/admin/http";
 import { createLoginLimiter } from "@/lib/admin/rate-limit";
+import { consumeAdmission, BudgetFailure } from "@/lib/security/budget";
 import { readSmallBody } from "@/lib/reviewer/http";
 import {
   reviewerAccess,
@@ -19,15 +20,13 @@ import {
   reviewerReply,
 } from "@/lib/reviewer/responses";
 import { ReviewFailure } from "@/lib/reviewer/failure";
-const verifyAllowed = createLoginLimiter(Date.now, { client: 10, global: 60 });
-const enrollAllowed = createLoginLimiter(Date.now, { client: 3, global: 20 });
-const allowed = createLoginLimiter(Date.now, { client: 120, global: 1000 });
+const allowed = createLoginLimiter(Date.now, { client: 600, global: 6000 });
 export const runtime = "nodejs";
 export async function POST(request: Request) {
   if (!sameOrigin(request))
     return reviewerReply({ message: "Request not permitted." }, 403);
   if (!allowed(request.headers))
-    return reviewerReply({ message: "Please try again later." }, 429);
+    return reviewerError(new ReviewFailure(429, "rate_limited", 900));
   const session = await readReviewerSession();
   if (!session)
     return reviewerError(new ReviewFailure(401, "reviewer_session_invalid"));
@@ -39,8 +38,6 @@ export async function POST(request: Request) {
       },
       409,
     );
-  const access = await reviewerAccess(session, false);
-  if (!["mfa", "authorized"].includes(access.kind)) return accessError(access);
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
     return reviewerReply({ message: "Invalid request." }, 400);
   let rotated: typeof session | undefined;
@@ -64,6 +61,17 @@ export async function POST(request: Request) {
       (body.action !== "verify" && Object.keys(body).length !== 1)
     )
       return reviewerReply({ message: "Invalid request." }, 400);
+    await consumeAdmission(
+      body.action === "enroll"
+        ? "mfa_enroll"
+        : body.action === "verify"
+          ? "mfa_verify"
+          : "mfa_session",
+      request.headers,
+    );
+    const access = await reviewerAccess(session, false);
+    if (!["mfa", "authorized"].includes(access.kind))
+      return accessError(access);
     const { client, aal } = await verifyReviewerIdentity(session);
     const restored = await client.auth.setSession({
       access_token: session.access,
@@ -109,11 +117,6 @@ export async function POST(request: Request) {
           ),
       });
     if (body.action === "enroll") {
-      if (!enrollAllowed(request.headers))
-        return reviewerReply(
-          { message: "Please wait before starting setup again." },
-          429,
-        );
       if (verified.length)
         return reviewerReply(
           {
@@ -157,11 +160,6 @@ export async function POST(request: Request) {
       await writeReviewerSession(response, next);
       return response;
     }
-    if (!verifyAllowed(request.headers))
-      return reviewerReply(
-        { message: "Too many attempts. Wait before trying again." },
-        429,
-      );
     if (
       typeof body.code !== "string" ||
       !/^\d{6}$/.test(body.code) ||
@@ -242,6 +240,17 @@ export async function POST(request: Request) {
     await writeReviewerSession(response, next);
     return response;
   } catch (error) {
+    if (error instanceof BudgetFailure)
+      return reviewerError(
+        new ReviewFailure(
+          error.status,
+          error.status === 429
+            ? "rate_limited"
+            : "reviewer_authorization_unavailable",
+          error.retryAfter,
+        ),
+        session,
+      );
     const response = await reviewerError(error, session);
     // Preserve successful Auth token rotation during a backend outage, while
     // continuing to deny all reviewer data until authorization recovers.

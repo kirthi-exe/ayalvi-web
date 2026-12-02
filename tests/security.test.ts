@@ -38,7 +38,7 @@ it("keeps admin credentials and data access server-only with no logging", () => 
     let source = readFileSync(file, "utf8");
     if (file === join("app/admin", "verifications/session/route.ts"))
       source = source
-        .replace("console.warn(`REVIEW_LOGIN_FAIL reason=${reason}`);", "")
+        .replaceAll("console.warn(`REVIEW_LOGIN_FAIL reason=${reason}`);", "")
         .replace('console.info("REVIEW_LOGIN_OK");', "");
     expect(source).not.toMatch(/console\.|NEXT_PUBLIC_/);
   }

@@ -3,20 +3,16 @@ import { sameOrigin } from "@/lib/admin/http";
 import { readSmallBody } from "@/lib/reviewer/http";
 import { parseReviewAction } from "@/lib/reviewer/contract";
 import { callReviewer } from "@/lib/reviewer/edge";
-import { createLoginLimiter } from "@/lib/admin/rate-limit";
 import {
   accessError,
   reviewerError,
   reviewerReply,
 } from "@/lib/reviewer/responses";
 import { sessionContext } from "@/lib/reviewer/session";
-const allowed = createLoginLimiter(Date.now, { client: 120, global: 1000 });
 export const runtime = "nodejs";
 export async function POST(request: Request) {
   if (!sameOrigin(request))
     return reviewerReply({ message: "Request not permitted." }, 403);
-  if (!allowed(request.headers))
-    return reviewerReply({ message: "Please try again later." }, 429);
   const access = await reviewerAccess();
   if (access.kind !== "authorized") return accessError(access);
   if (

@@ -63,6 +63,7 @@ it("updates through only the restricted RPC without email configuration", async 
   expect(await (await POST(req())).json()).toEqual({ success: true });
   expect(mocks.rpc).toHaveBeenCalledWith("admin_transition_waitlist", {
     p_action: payload,
+    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
 });
 it("hides returned and thrown DB errors", async () => {
@@ -74,7 +75,7 @@ it("hides returned and thrown DB errors", async () => {
         data: null,
       });
     const response = await POST(req());
-    expect(response.status).toBe(409);
+    expect(response.status).toBe(503);
     expect(await response.text()).not.toContain("private SQL");
   }
 });

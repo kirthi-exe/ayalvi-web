@@ -36,6 +36,7 @@ export function ReviewerConsole({ context }: { context: string }) {
     [rejecting, setRejecting] = useState(false),
     [reason, setReason] = useState<Reason | "">("");
   const currentId = useRef<string | null>(null);
+  const uncertain = useRef<{ id: string; retryAt: number } | null>(null);
   const current = useRef<Review | null>(null),
     lock = useRef(false),
     alive = useRef(true),
@@ -79,7 +80,11 @@ export function ReviewerConsole({ context }: { context: string }) {
             ? "Your session expired. Sign in again."
             : "Reviewer access is no longer available.",
         );
-      } else setNotice("Could not load or save this review. Try again.");
+      } else if (error instanceof RequestFailure && error.status === 429)
+        setNotice(
+          `${error.safeMessage ?? "Please wait before trying again."} Refresh the review before making another decision.`,
+        );
+      else setNotice("Could not load or save this review. Try again.");
     },
     [clear],
   );
@@ -136,14 +141,40 @@ export function ReviewerConsole({ context }: { context: string }) {
     setBusy(true);
     setNotice("");
     try {
-      await load([], currentId.current);
+      if (uncertain.current) {
+        const remaining = Math.ceil(
+          (uncertain.current.retryAt - Date.now()) / 1000,
+        );
+        if (remaining > 0) {
+          setNotice(`Please wait ${remaining} seconds before trying again.`);
+          return;
+        }
+        // A decision may have committed before cleanup was throttled. Recheck
+        // that item only; never silently submit another decision or load another.
+        try {
+          const item = await request<Review>({
+            action: "get",
+            submission_id: uncertain.current.id,
+          });
+          uncertain.current = null;
+          show(item);
+        } catch (error) {
+          if (
+            error instanceof RequestFailure &&
+            [404, 409].includes(error.status)
+          ) {
+            uncertain.current = null;
+            setNotice("This review is no longer pending. Refresh to continue.");
+          } else throw error;
+        }
+      } else await load([], currentId.current);
     } catch (error) {
       failure(error);
     } finally {
       lock.current = false;
       if (alive.current) setBusy(false);
     }
-  }, [denied, failure, load]);
+  }, [denied, failure, load, request, show]);
   useEffect(() => {
     alive.current = true;
     const requestGeneration = generation;
@@ -299,6 +330,11 @@ export function ReviewerConsole({ context }: { context: string }) {
         await load([item.submission_id]);
       } catch (error) {
         if (!alive.current || version !== generation.current) return;
+        if (error instanceof RequestFailure && error.status === 429)
+          uncertain.current = {
+            id: item.submission_id,
+            retryAt: Date.now() + (error.retryAfter ?? 900) * 1000,
+          };
         if (
           error instanceof RequestFailure &&
           [404, 409].includes(error.status)

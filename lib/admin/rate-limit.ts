@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-// Best-effort per-process limit. Vercel WAF can provide a shared limit across instances.
+// Coarse per-process parsing guard. SQL budgets authorize actual operations.
 export function createLoginLimiter(
   now = Date.now,
   limits = { client: 5, global: 30 },
@@ -33,4 +33,8 @@ export function createLoginLimiter(
     return bucket.count <= limits.client;
   };
 }
-export const allowLoginAttempt = createLoginLimiter();
+// Coarse parsing protection; actual login attempts have a shared SQL budget.
+export const allowLoginAttempt = createLoginLimiter(Date.now, {
+  client: 60,
+  global: 600,
+});

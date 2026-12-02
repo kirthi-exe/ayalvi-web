@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/security/budget", async (original) => ({
+  ...(await original<object>()),
+  consumeAdmission: vi.fn(async () => {}),
+}));
 const mocks = vi.hoisted(() => ({
   allowed: vi.fn(),
   signin: vi.fn(),
@@ -145,9 +149,11 @@ it.each([
         throw new Error("private-cookie-detail");
       });
     const response = await POST(req);
-    expect(response.status).toBe(303);
+    expect(response.status).toBe(reason === "rate_limited" ? 429 : 303);
     expect(response.headers.get("location")).toBe(
-      "https://web.test/admin/verifications/login?error=1",
+      reason === "rate_limited"
+        ? null
+        : "https://web.test/admin/verifications/login?error=1",
     );
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(console.warn).toHaveBeenCalledExactlyOnceWith(

@@ -297,3 +297,42 @@ it("session invalidation in another tab clears media and disables decisions", as
   view.unmount();
   expect(channels.at(-1)!.close).toHaveBeenCalled();
 });
+
+it("after throttled finalization rechecks only the same submission and never automatically retries a decision", async () => {
+  let uncertain = false;
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const body = JSON.parse(init!.body as string);
+    if (body.action === "approve") {
+      uncertain = true;
+      return Response.json(
+        { code: "rate_limited" },
+        { status: 429, headers: { "Retry-After": "1" } },
+      );
+    }
+    if (uncertain && body.action === "get")
+      return Response.json({}, { status: 404 });
+    return original(url, init);
+  });
+  await ready();
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await screen.findByText(/Refresh the review before making another decision/);
+  const count = vi.mocked(fetch).mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled(),
+  );
+  expect(vi.mocked(fetch).mock.calls).toHaveLength(count);
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 2000);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(
+    "This review is no longer pending. Refresh to continue.",
+  );
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.slice(count)
+      .map(([, init]) => JSON.parse(init!.body as string)),
+  ).toEqual([{ action: "get", submission_id: id }]);
+});

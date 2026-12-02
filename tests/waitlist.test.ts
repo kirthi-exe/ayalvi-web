@@ -64,16 +64,16 @@ describe("server submission", () => {
   it("accepts a valid entry", async () => {
     vi.mocked(insertEntry).mockResolvedValue({
       code: undefined,
-      referralCode: "ABCDEF0123",
     });
     expect((await POST(request(valid))).status).toBe(200);
     expect(insertEntry).toHaveBeenCalledWith(
       expect.objectContaining({ email: "test@example.com" }),
+      expect.any(Headers),
     );
   });
   it("returns neutral success without a referral code or duplicate flag for duplicates", async () => {
     vi.mocked(insertEntry)
-      .mockResolvedValueOnce({ code: undefined, referralCode: "ABCDEF0123" })
+      .mockResolvedValueOnce({ code: undefined })
       .mockResolvedValueOnce({ code: undefined });
     const created = await POST(request(valid));
     const repeated = await POST(request(valid));
@@ -91,7 +91,7 @@ describe("server submission", () => {
     expect(await response.text()).not.toContain("secret");
   });
   it("hides returned database failure details", async () => {
-    vi.mocked(insertEntry).mockResolvedValue({ code: "INTERNAL_DB_ERROR" });
+    vi.mocked(insertEntry).mockRejectedValue(new Error("INTERNAL_DB_ERROR"));
     expect(await (await POST(request(valid))).text()).not.toContain(
       "INTERNAL_DB_ERROR",
     );

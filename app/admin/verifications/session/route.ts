@@ -12,7 +12,9 @@ import {
   verifyReviewerIdentity,
 } from "@/lib/reviewer/auth";
 import { readSmallBody } from "@/lib/reviewer/http";
-const allowed = createLoginLimiter();
+import { consumeAdmission, BudgetFailure } from "@/lib/security/budget";
+import { formFailure } from "@/lib/security/form-failure";
+const allowed = createLoginLimiter(Date.now, { client: 60, global: 600 });
 export const runtime = "nodejs";
 type FailureReason =
   | "origin_rejected"
@@ -40,7 +42,13 @@ export async function POST(request: Request) {
     return response("/admin/verifications/login?error=1");
   };
   if (!sameOrigin(request)) return failure("origin_rejected");
-  if (!allowed(request.headers)) return failure("rate_limited");
+  if (!allowed(request.headers)) {
+    failure("rate_limited");
+    return formFailure(
+      new BudgetFailure(429, 900),
+      "/admin/verifications/login",
+    );
+  }
   if (
     request.headers.get("content-type")?.split(";")[0] !==
     "application/x-www-form-urlencoded"
@@ -68,6 +76,16 @@ export async function POST(request: Request) {
       return failure("missing_config");
     stage = "invalid_config";
     const client = reviewerClient();
+    try {
+      await consumeAdmission("reviewer_login", request.headers);
+    } catch (error) {
+      const reason =
+        error instanceof BudgetFailure && error.status === 429
+          ? "rate_limited"
+          : "admission_unavailable";
+      console.warn(`REVIEW_LOGIN_FAIL reason=${reason}`);
+      return formFailure(error, "/admin/verifications/login");
+    }
     stage = "sign_in_failed";
     const { data, error } = await client.auth.signInWithPassword({
       email,

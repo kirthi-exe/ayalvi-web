@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { clearReviewerSession, type ReviewerSession } from "./session";
 import type { ReviewerAccess } from "./auth";
 import { ReviewFailure } from "./failure";
+import { retryMessage } from "../security/retry";
 export function reviewerReply(body: object, status = 200) {
   return NextResponse.json(body, {
     status,
@@ -25,18 +26,22 @@ export async function reviewerError(
     {
       code: failure.code,
       message:
-        failure.status === 401
-          ? "Your session is no longer available. Sign in again."
-          : failure.code === "reviewer_mfa_required"
-            ? "Complete authenticator verification to continue."
-            : failure.status === 403
-              ? "Reviewer access is no longer available."
-              : failure.status === 404 || failure.status === 409
-                ? "This review is no longer pending."
-                : "Review is unavailable. Try again.",
+        failure.status === 429 && failure.retryAfter
+          ? retryMessage(failure.retryAfter)
+          : failure.status === 401
+            ? "Your session is no longer available. Sign in again."
+            : failure.code === "reviewer_mfa_required"
+              ? "Complete authenticator verification to continue."
+              : failure.status === 403
+                ? "Reviewer access is no longer available."
+                : failure.status === 404 || failure.status === 409
+                  ? "This review is no longer pending."
+                  : "Review is unavailable. Try again.",
     },
     failure.status,
   );
+  if (failure.status === 429 && failure.retryAfter)
+    response.headers.set("Retry-After", String(failure.retryAfter));
   if (
     failure.status === 401 ||
     (failure.status === 403 && failure.code !== "reviewer_mfa_required")

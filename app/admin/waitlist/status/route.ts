@@ -3,8 +3,7 @@ import { isAdmin } from "@/lib/admin/auth";
 import { sameOrigin } from "@/lib/admin/http";
 import { parseStatusAction } from "@/lib/admin/transitions";
 import { applyStatusAction } from "@/lib/admin/mutations";
-import { createLoginLimiter } from "@/lib/admin/rate-limit";
-const allowed = createLoginLimiter(Date.now, { client: 60, global: 600 });
+import { BudgetFailure } from "@/lib/security/budget";
 export const runtime = "nodejs";
 const reply = (body: object, status = 200) =>
   Response.json(body, {
@@ -16,8 +15,6 @@ export async function POST(request: Request) {
     return reply({ message: "Sign in to continue." }, 401);
   if (!sameOrigin(request))
     return reply({ message: "Request not permitted." }, 403);
-  if (!allowed(request.headers))
-    return reply({ message: "Please try again later." }, 429);
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json")
     return reply({ message: "Invalid action." }, 400);
   try {
@@ -32,13 +29,21 @@ export async function POST(request: Request) {
     }
     const action = parseStatusAction(input);
     if (!action) return reply({ message: "Invalid action." }, 400);
-    if (!(await applyStatusAction(action)))
+    if (!(await applyStatusAction(action, request.headers)))
       return reply(
         { message: "Could not update the selection. Refresh and try again." },
         409,
       );
     return reply({ success: true });
-  } catch {
+  } catch (error) {
+    if (error instanceof BudgetFailure && error.status === 429) {
+      const response = reply(
+        { message: "Please wait before trying again." },
+        429,
+      );
+      response.headers.set("Retry-After", String(error.retryAfter));
+      return response;
+    }
     return reply(
       { message: "Could not update the selection. Refresh and try again." },
       503,

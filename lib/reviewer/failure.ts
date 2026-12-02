@@ -1,4 +1,6 @@
+import { retrySeconds } from "../security/retry";
 export type ReviewerFailureCode =
+  | "rate_limited"
   | "reviewer_session_invalid"
   | "reviewer_access_required"
   | "reviewer_mfa_required"
@@ -7,6 +9,7 @@ export class ReviewFailure extends Error {
   constructor(
     public status: number,
     public code?: ReviewerFailureCode,
+    public retryAfter?: number,
   ) {
     super("Review unavailable");
   }
@@ -18,6 +21,12 @@ export async function backendFailure(response: Response) {
     marker = data.code === "PT403" ? data.message : data.code;
   } catch {
     /* No provider detail is forwarded. */
+  }
+  if (response.status === 429) {
+    const retry = retrySeconds(response.headers.get("Retry-After"));
+    return marker === "rate_limited" && retry
+      ? new ReviewFailure(429, "rate_limited", retry)
+      : new ReviewFailure(503, "reviewer_authorization_unavailable");
   }
   if (response.status === 401)
     return new ReviewFailure(401, "reviewer_session_invalid");

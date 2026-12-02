@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/security/budget", async (original) => ({
+  ...(await original<object>()),
+  consumeAdmission: vi.fn(async () => {}),
+}));
 const mocks = vi.hoisted(() => ({
   cookies: vi.fn(),
   rpc: vi.fn(),
@@ -67,6 +71,7 @@ it("loads only the restricted RPC after authentication and validates filters", a
   expect((await loadDashboard({ status: "waiting" })).kind).toBe("ready");
   expect(mocks.rpc).toHaveBeenCalledWith("admin_waitlist_dashboard", {
     p_filters: { page: 1, status: "waiting" },
+    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
   });
   expect((await loadDashboard({ status: "bad" })).kind).toBe("invalid");
   expect(mocks.rpc).toHaveBeenCalledTimes(1);

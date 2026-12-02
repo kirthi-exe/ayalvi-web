@@ -1,14 +1,17 @@
 "use client";
+import { retryMessage, retrySeconds } from "@/lib/security/retry";
 export class ReviewerRequestFailure extends Error {
   constructor(
     public status: number,
     public code?: string,
     public safeMessage?: string,
+    public retryAfter?: number,
   ) {
     super("Reviewer request unavailable");
   }
 }
 let pending: Promise<unknown> = Promise.resolve();
+const backoff = new Map<string, number>();
 export async function reviewerLock<T>(operation: () => Promise<T>): Promise<T> {
   if (typeof navigator !== "undefined" && navigator.locks)
     return navigator.locks.request("ayalvi-reviewer-mutation", operation);
@@ -25,6 +28,17 @@ export function invalidateReviewerTabs() {
   }
 }
 async function send(path: string, body: object, context: string) {
+  const operation = `${path}:${"action" in body && typeof body.action === "string" ? body.action : ""}`;
+  const remaining = Math.ceil(
+    ((backoff.get(operation) ?? 0) - Date.now()) / 1000,
+  );
+  if (remaining > 0)
+    throw new ReviewerRequestFailure(
+      429,
+      "rate_limited",
+      retryMessage(remaining),
+      remaining,
+    );
   const started = Date.now();
   const response = await fetch(path, {
     method: "POST",
@@ -42,6 +56,16 @@ async function send(path: string, body: object, context: string) {
     data = await response.json();
   } catch {
     /* Preserve status handling for an empty failure response. */
+  }
+  if (response.status === 429) {
+    const retry = retrySeconds(response.headers.get("Retry-After"));
+    if (retry) backoff.set(operation, Date.now() + retry * 1000);
+    throw new ReviewerRequestFailure(
+      429,
+      "rate_limited",
+      retry ? retryMessage(retry) : "Please wait before trying again.",
+      retry,
+    );
   }
   if (!response.ok)
     throw new ReviewerRequestFailure(

@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { genderOptions, interestOptions } from "@/lib/constants/site";
 import { incomingReferral, completeReferral } from "@/lib/referrals/storage";
 import { getUtm, track } from "@/lib/analytics/events";
+import { retryMessage, retrySeconds } from "@/lib/security/retry";
 export function WaitlistForm({
   collectionEnabled = false,
 }: {
@@ -14,12 +15,19 @@ export function WaitlistForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
+  const [backendPaused, setBackendPaused] = useState(false);
+  const retryAt = useRef(0);
   const started = useRef(false);
   const inFlight = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (inFlight.current || !collectionEnabled) return;
+    const remaining = Math.ceil((retryAt.current - Date.now()) / 1000);
+    if (remaining > 0) {
+      setMessage(retryMessage(remaining));
+      return;
+    }
     inFlight.current = true;
     setPending(true);
     setErrors({});
@@ -40,6 +48,18 @@ export function WaitlistForm({
       });
       const result = await response.json();
       if (!response.ok) {
+        if (response.status === 503 && result.code === "registration_paused") {
+          setBackendPaused(true);
+          return;
+        }
+        if (response.status === 429) {
+          const retry = retrySeconds(response.headers.get("Retry-After"));
+          if (retry) retryAt.current = Date.now() + retry * 1000;
+          setMessage(
+            retry ? retryMessage(retry) : "Please wait before trying again.",
+          );
+          return;
+        }
         setErrors(result.errors || {});
         setMessage(result.message || "Please try again.");
         requestAnimationFrame(() =>
@@ -74,11 +94,13 @@ export function WaitlistForm({
         {errors[name]}
       </span>
     ) : null;
-  if (!collectionEnabled)
+  if (!collectionEnabled || backendPaused)
     return (
       <section
         className="waitlist-form"
         aria-label="Ayalvi Early Access waitlist"
+        role="status"
+        aria-live="polite"
       >
         <h3>Early Access registration is currently paused.</h3>
         <p>Please check back later.</p>

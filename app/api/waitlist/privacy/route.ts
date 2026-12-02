@@ -7,6 +7,7 @@ import {
   type Purpose,
 } from "@/lib/supabase/waitlist-privacy";
 import { sendPrivacyProof } from "@/lib/email/waitlist-privacy";
+import { BudgetFailure } from "@/lib/security/budget";
 export const runtime = "nodejs";
 const reply = (status = 200) =>
   Response.json(
@@ -20,7 +21,6 @@ export async function POST(request: Request) {
     return reply(415);
   if (process.env.WAITLIST_PRIVACY_EMAIL_ENABLED !== "true") return reply(503);
   try {
-    if (!(await verifyAbuseProtection(request))) return reply(429);
     const raw = await readBoundedBody(request, 1024);
     if (raw.status !== 200) return reply(raw.status);
     let body;
@@ -45,15 +45,15 @@ export async function POST(request: Request) {
       )
         return reply(400);
       const email = body.email.trim().toLowerCase();
-      // All membership-dependent work occurs after the identical HTTP response.
-      after(async () => {
-        try {
-          const token = await prepareProof(email, purpose);
-          if (token) await sendPrivacyProof(email, token, purpose);
-        } catch {
-          console.error("waitlist_privacy: request_failed");
-        }
-      });
+      if (!(await verifyAbuseProtection(request, "mailbox_issue"))) {
+        const response = reply(429);
+        response.headers.set("Retry-After", "900");
+        return response;
+      }
+      // Await the metered RPC so outages/quotas are actionable. Membership and
+      // per-mailbox issuance outcomes never change the public receipt.
+      const token = await prepareProof(email, purpose, request.headers);
+      if (token) after(() => sendPrivacyProof(email, token, purpose));
       return reply();
     }
     if (body.action === "confirm") {
@@ -65,11 +65,21 @@ export async function POST(request: Request) {
         !/^[A-Za-z0-9_-]{43}$/.test(body.token)
       )
         return reply(400);
-      await consumeProof(body.token, purpose);
+      if (!(await verifyAbuseProtection(request, "mailbox_verify"))) {
+        const response = reply(429);
+        response.headers.set("Retry-After", "900");
+        return response;
+      }
+      await consumeProof(body.token, purpose, request.headers);
       return reply();
     }
     return reply(400);
-  } catch {
+  } catch (error) {
+    if (error instanceof BudgetFailure && error.status === 429) {
+      const response = reply(429);
+      response.headers.set("Retry-After", String(error.retryAfter));
+      return response;
+    }
     return reply(503);
   }
 }

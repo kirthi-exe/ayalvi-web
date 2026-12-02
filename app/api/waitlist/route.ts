@@ -1,9 +1,5 @@
 import { readBoundedBody } from "@/lib/security/body";
-import { after } from "next/server";
-import {
-  sendWaitlistConfirmation,
-  reportEmailFailure,
-} from "@/lib/email/confirmation";
+import { BudgetFailure } from "@/lib/security/budget";
 import { insertEntry } from "@/lib/supabase/waitlist";
 import { validate } from "@/lib/validation/waitlist";
 import { verifyAbuseProtection } from "@/lib/validation/abuse";
@@ -14,7 +10,10 @@ const reply = (body: object, status = 200) =>
 export async function POST(request: Request) {
   if (!waitlistCollectionEnabled())
     return reply(
-      { message: "Early Access registration is currently paused." },
+      {
+        code: "registration_paused",
+        message: "Early Access registration is currently paused.",
+      },
       503,
     );
   const origin = request.headers.get("origin");
@@ -50,25 +49,41 @@ export async function POST(request: Request) {
         400,
       );
     if (!(await verifyAbuseProtection(request)))
-      return reply({ message: "Please try again later." }, 400);
-    const { code, referralCode } = await insertEntry(result.data);
+      return Response.json(
+        { message: "Please try again later." },
+        {
+          status: 429,
+          headers: { "Cache-Control": "no-store", "Retry-After": "900" },
+        },
+      );
+    const { code } = await insertEntry(result.data, request.headers);
     if (code)
       return reply(
         { message: "We couldn’t save your signup. Please try again shortly." },
         503,
       );
-    if (referralCode) {
-      try {
-        // Next keeps this server task alive after the neutral response is sent.
-        after(() => sendWaitlistConfirmation(result.data.email, referralCode));
-      } catch {
-        reportEmailFailure();
-      }
-    }
-    // Referral codes are mailbox-only: returning one only for a new address
-    // reveals membership to anyone who knows that address.
+    // The neutral RPC does not disclose a referral code or insertion outcome.
     return reply({ success: true });
-  } catch {
+  } catch (error) {
+    if (error instanceof BudgetFailure && error.status === 429)
+      return Response.json(
+        { message: "Please wait before trying again." },
+        {
+          status: 429,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": String(error.retryAfter),
+          },
+        },
+      );
+    if (error instanceof BudgetFailure && error.paused)
+      return reply(
+        {
+          code: "registration_paused",
+          message: "Early Access registration is currently paused.",
+        },
+        503,
+      );
     return reply(
       { message: "We couldn’t save your signup. Please try again shortly." },
       503,

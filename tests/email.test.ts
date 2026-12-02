@@ -22,11 +22,7 @@ vi.mock("next/server", () => ({
 }));
 import { POST } from "@/app/api/waitlist/route";
 import { sendWaitlistConfirmation } from "@/lib/email/confirmation";
-import {
-  confirmationTemplate,
-  referralUrl,
-  confirmationSubject,
-} from "@/lib/email/template";
+import { confirmationTemplate, referralUrl } from "@/lib/email/template";
 const code = "ABCDEF0123";
 const valid = {
   email: " Test@Example.test ",
@@ -51,7 +47,7 @@ beforeEach(() => {
   mocks.send
     .mockReset()
     .mockResolvedValue({ data: { id: "private-provider-id" }, error: null });
-  mocks.insert.mockReset().mockResolvedValue({ referralCode: code });
+  mocks.insert.mockReset().mockResolvedValue({ code: undefined });
   mocks.tasks.length = 0;
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -61,22 +57,11 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-it("sends once after a committed new signup with normalized recipient and owned link", async () => {
+it("neutral registration does not schedule confirmation or invent an owned referral link", async () => {
   const response = await POST(request(valid));
-  expect(mocks.send).not.toHaveBeenCalled();
-  expect(mocks.tasks).toHaveLength(1);
-  await flush();
-  expect(mocks.send).toHaveBeenCalledTimes(1);
-  const [payload, options] = mocks.send.mock.calls[0];
-  expect(payload.to).toEqual(["test@example.test"]);
-  expect(payload.subject).toBe(confirmationSubject);
-  expect(payload.html).toContain("https://ayalvi.example/ref/ABCDEF0123");
-  expect(payload.text).toContain("https://ayalvi.example/ref/ABCDEF0123");
-  expect(payload.html).not.toContain("untrusted-host");
-  expect(options.idempotencyKey).toMatch(
-    /^waitlist-confirmation-v1\/[a-f0-9]{64}$/,
-  );
   expect(await response.json()).toEqual({ success: true });
+  expect(mocks.tasks).toHaveLength(0);
+  expect(mocks.send).not.toHaveBeenCalled();
 });
 it("does not resend on duplicates, normalized retries or self-referral duplicates", async () => {
   await POST(request(valid));
@@ -92,13 +77,13 @@ it("does not resend on duplicates, normalized retries or self-referral duplicate
     });
     await flush();
   }
-  expect(mocks.send).toHaveBeenCalledTimes(1);
+  expect(mocks.send).not.toHaveBeenCalled();
 });
 it("never sends before database success or for failed writes", async () => {
   mocks.insert.mockRejectedValue(new Error("private DB details"));
   expect((await POST(request(valid))).status).toBe(503);
   expect(mocks.tasks).toHaveLength(0);
-  mocks.insert.mockResolvedValue({ code: "unavailable" });
+  mocks.insert.mockRejectedValue(new Error("Unavailable"));
   expect((await POST(request(valid))).status).toBe(503);
   expect(mocks.send).not.toHaveBeenCalled();
 });
@@ -138,7 +123,7 @@ it("provider rejection or exceptions never change signup success or leak details
         error: { message: "private provider secret recipient body" },
       });
     const response = await POST(request(valid));
-    await flush();
+    await sendWaitlistConfirmation("test@example.test", code);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       success: true,
@@ -155,7 +140,7 @@ it("missing configuration skips sending while signup succeeds, with production e
     const previous = process.env[key]!;
     vi.stubEnv(key, "");
     expect((await POST(request(valid))).status).toBe(200);
-    await flush();
+    await sendWaitlistConfirmation("test@example.test", code);
     vi.stubEnv(key, previous);
   }
   expect(mocks.send).not.toHaveBeenCalled();
