@@ -1,45 +1,40 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
-import { createHash, randomBytes } from "node:crypto";
-import { backendFetch } from "./transport";
-import { budgetSubject, rpcFailure } from "../security/budget";
-export type Purpose = "unsubscribe" | "delete";
-const digest = (token: string) =>
-  createHash("sha256").update(token).digest("hex");
-function db() {
-  const url = process.env.SUPABASE_URL,
-    key = process.env.SUPABASE_SECRET_KEY;
-  if (!url || !key) throw Error("Privacy workflow unavailable");
-  return createClient(url, key, {
-    global: { fetch: backendFetch },
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-}
+import { createHash } from "node:crypto";
+import { database } from "../database/client";
+import { protectedProof, type Purpose } from "../email/proof";
+import { budgetSubject, rpcFailure, BudgetFailure } from "../security/budget";
+export type { Purpose } from "../email/proof";
 export async function prepareProof(
   email: string,
   purpose: Purpose,
   headers = new Headers(),
 ) {
-  const token = randomBytes(32).toString("base64url");
-  const { data, error } = await db().rpc("prepare_waitlist_mailbox_proof", {
-    requested_email: email,
-    requested_purpose: purpose,
-    requested_hash: digest(token),
-    p_subject_hash: budgetSubject("mailbox_issue", headers),
-  });
-  if (error) throw rpcFailure(error);
-  if (typeof data !== "boolean") throw Error("Privacy workflow unavailable");
-  return data ? token : null;
+  try {
+    const sql = database("public");
+    const request = {
+      email: email.trim().toLowerCase(),
+      purpose,
+      ...protectedProof(purpose),
+    };
+    const data = (
+      await sql`select website_private.request_proof(${sql.json(request)},${budgetSubject("mailbox_issue", headers)}) as result`
+    )[0]?.result;
+    if (data?.status !== "received" || Object.keys(data).length !== 1)
+      throw new BudgetFailure(503);
+  } catch (error) {
+    throw error instanceof BudgetFailure ? error : rpcFailure(error);
+  }
 }
 export async function consumeProof(
   token: string,
   purpose: Purpose,
   headers = new Headers(),
 ) {
-  const { error } = await db().rpc("consume_waitlist_mailbox_proof", {
-    requested_purpose: purpose,
-    requested_hash: digest(token),
-    p_subject_hash: budgetSubject("mailbox_verify", headers),
-  });
-  if (error) throw rpcFailure(error);
+  try {
+    const sql = database("public");
+    const hash = createHash("sha256").update(token).digest("hex");
+    await sql`select website_private.consume_proof(${purpose},${hash},${budgetSubject("mailbox_verify", headers)})`;
+  } catch (error) {
+    throw rpcFailure(error);
+  }
 }

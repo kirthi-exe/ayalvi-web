@@ -7,7 +7,7 @@ const files = execFileSync(
   { encoding: "utf8" },
 )
   .split("\0")
-  .filter(Boolean);
+  .filter((file) => file && existsSync(file));
 const secrets = [];
 for (const file of readdirSync(".").filter((f) => /^\.env(?:\.|$)/.test(f))) {
   for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
@@ -15,12 +15,20 @@ for (const file of readdirSync(".").filter((f) => /^\.env(?:\.|$)/.test(f))) {
     if (
       match &&
       !match[1].startsWith("NEXT_PUBLIC_") &&
-      /SECRET|PASSWORD|RESEND_API_KEY|PRIVATE_KEY|REVIEW_SESSION_ENCRYPTION_KEY|WEBSITE_RATE_LIMIT_HMAC_KEY/.test(
+      /SECRET|PASSWORD|DATABASE_URL|TOKEN_KEYS_JSON|RESEND_API_KEY|PRIVATE_KEY|REVIEW_SESSION_ENCRYPTION_KEY|WEBSITE_RATE_LIMIT_HMAC_KEY/.test(
         match[1],
       )
     ) {
       const value = match[2].replace(/^['"]|['"]$/g, "");
       if (value.length >= 16) secrets.push(value);
+      if (match[1].endsWith("TOKEN_KEYS_JSON")) {
+        try {
+          for (const key of Object.values(JSON.parse(value)))
+            if (typeof key === "string" && key.length >= 16) secrets.push(key);
+        } catch {
+          /* unavailable local keyring */
+        }
+      }
     }
   }
 }
@@ -37,7 +45,7 @@ const inspect = (file, browser = false) => {
     failures.push({ file, category: "privileged_credential" });
   if (
     browser &&
-    /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|WEBSITE_RATE_LIMIT_HMAC_KEY|RESEND_API_KEY|ayalvi-e2e-server-only-canary|E2E-only-admin-password|[A-Z]:[\\/]Users[\\/]/i.test(
+    /WEBSITE_PUBLIC_DATABASE_URL|WEBSITE_ADMIN_DATABASE_URL|WEBSITE_DATABASE_CA_PEM|WAITLIST_EMAIL_TOKEN_KEYS_JSON|WAITLIST_EMAIL_TOKEN_KEY_ID|WAITLIST_EMAIL_WORKER_DATABASE_URL|SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|WEBSITE_RATE_LIMIT_HMAC_KEY|RESEND_API_KEY|ayalvi-e2e-server-only-canary|E2E-only-admin-password|[A-Z]:[\\/]Users[\\/]/i.test(
       source,
     )
   )

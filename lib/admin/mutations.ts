@@ -1,7 +1,6 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
+import { database } from "../database/client";
 import { isAdmin } from "./auth";
-import { backendFetch } from "../supabase/transport";
 import { parseStatusAction, type StatusAction } from "./transitions";
 import { budgetSubject, BudgetFailure, rpcFailure } from "../security/budget";
 export async function applyStatusAction(
@@ -10,25 +9,19 @@ export async function applyStatusAction(
 ) {
   if (!(await isAdmin()) || !parseStatusAction(action)) return false;
   try {
-    const url = process.env.SUPABASE_URL,
-      key = process.env.SUPABASE_SECRET_KEY;
-    if (!url || !key) throw new BudgetFailure(503);
-    const client = createClient(url, key, {
-      global: { fetch: backendFetch },
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-    });
-    const { data, error } = await client.rpc("admin_transition_waitlist", {
-      p_action: action,
-      p_subject_hash: budgetSubject("admin_write", headers),
-    });
-    if (error && !["P0001", "40001", "22023"].includes(error.code))
-      throw rpcFailure(error);
-    return !error && typeof data?.changed === "number";
+    const sql = database("admin");
+    const data = (
+      await sql`select website_private.transition(${sql.json(action)},${budgetSubject("admin_write", headers)}) as result`
+    )[0]?.result;
+    return typeof data?.changed === "number";
   } catch (error) {
-    throw error instanceof BudgetFailure ? error : new BudgetFailure(503);
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      ["P0001", "40001", "22023"].includes(String(error.code))
+    )
+      return false;
+    throw error instanceof BudgetFailure ? error : rpcFailure(error);
   }
 }

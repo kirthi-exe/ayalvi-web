@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { backendFetch } from "../supabase/transport";
+import { database } from "../database/client";
 import { retrySeconds } from "./retry";
 
 export class BudgetFailure extends Error {
@@ -63,12 +63,25 @@ export function budgetSubject(
     )
     .digest("hex");
 }
-export function rpcFailure(
-  error: { code?: string; details?: string } | null,
-): BudgetFailure {
-  if (error?.code === "rate_limited") {
+export function rpcFailure(error: unknown): BudgetFailure {
+  const failure =
+    error && typeof error === "object"
+      ? (error as { code?: string; message?: string })
+      : {};
+  if (
+    failure.code === "PGRST" &&
+    typeof failure.message === "string" &&
+    failure.message.length <= 2048
+  ) {
     try {
-      const value = JSON.parse(error.details ?? "{}").retry_after_seconds;
+      const body = JSON.parse(failure.message);
+      if (
+        body?.code !== "rate_limited" ||
+        typeof body.details !== "string" ||
+        body.details.length > 1024
+      )
+        return new BudgetFailure(503);
+      const value = JSON.parse(body.details).retry_after_seconds;
       const retry = Number.isInteger(value)
         ? retrySeconds(String(value))
         : undefined;
@@ -77,30 +90,14 @@ export function rpcFailure(
       /* Never forward provider details. */
     }
   }
-  return new BudgetFailure(503, undefined, error?.code === "PT503");
+  return new BudgetFailure(503, undefined, failure.code === "PT503");
 }
 export async function consumeAdmission(operation: Admission, headers: Headers) {
   try {
-    const url = process.env.SUPABASE_URL,
-      key = process.env.SUPABASE_SECRET_KEY;
-    if (!url || !key) throw new BudgetFailure(503);
-    const response = await backendFetch(
-      `${url}/rest/v1/rpc/website_consume_budget`,
-      {
-        method: "POST",
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          p_operation: operation,
-          p_subject_hash: budgetSubject(operation, headers),
-        }),
-      },
-    );
-    if (!response.ok) throw new BudgetFailure(503);
-    const body = await response.json();
+    const sql = database("admin");
+    const body = (
+      await sql`select website_private.admit(${operation},${budgetSubject(operation, headers)}) as result`
+    )[0]?.result;
     if (body?.allowed === true && body.retry_after_seconds === 0) return;
     const retry = Number.isInteger(body?.retry_after_seconds)
       ? retrySeconds(String(body.retry_after_seconds))

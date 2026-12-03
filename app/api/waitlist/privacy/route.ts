@@ -1,12 +1,10 @@
 import { readBoundedBody } from "@/lib/security/body";
-import { after } from "next/server";
 import { verifyAbuseProtection } from "@/lib/validation/abuse";
 import {
   prepareProof,
   consumeProof,
   type Purpose,
 } from "@/lib/supabase/waitlist-privacy";
-import { sendPrivacyProof } from "@/lib/email/waitlist-privacy";
 import { BudgetFailure } from "@/lib/security/budget";
 export const runtime = "nodejs";
 const reply = (status = 200) =>
@@ -52,8 +50,7 @@ export async function POST(request: Request) {
       }
       // Await the metered RPC so outages/quotas are actionable. Membership and
       // per-mailbox issuance outcomes never change the public receipt.
-      const token = await prepareProof(email, purpose, request.headers);
-      if (token) after(() => sendPrivacyProof(email, token, purpose));
+      await prepareProof(email, purpose, request.headers);
       return reply();
     }
     if (body.action === "confirm") {

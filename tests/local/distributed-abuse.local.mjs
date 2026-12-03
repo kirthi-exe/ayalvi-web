@@ -1,16 +1,33 @@
 // Genuine local Next.js -> PostgreSQL/Auth/Edge checks. No hosted fallback.
 // Reuses the existing ignored .tools/reviewer-integration project, port 55421.
-// Requires a fresh, empty stack with all 55 backend migrations and functions.
+// Requires a fresh, empty stack with all 57 backend migrations and functions.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID, createHash, createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, delimiter, join } from "node:path";
 import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
+import postgres from "postgres";
+import ts from "typescript";
+import { unlinkSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const project = "ayalvi-website-mfa-local",
   backend = "http://127.0.0.1:55421";
-const sites = [3144, 3145, 3146].map((port) => `http://localhost:${port}`);
+const sites = [3144, 3145, 3146, 3147, 3148].map(
+  (port) => `http://localhost:${port}`,
+);
+const dbClients = [];
+const rolePasswords = Object.fromEntries(
+  ["ayalvi_web_public", "ayalvi_web_admin", "ayalvi_mail_worker"].map((r) => [
+    r,
+    randomBytes(32).toString("base64url"),
+  ]),
+);
+const proofKey = randomBytes(32).toString("base64url");
+let ca;
+const roleURL = (r) =>
+  `postgres://${r}:${encodeURIComponent(rolePasswords[r])}@localhost:55422/postgres`;
 const children = [],
   users = [],
   emails = [];
@@ -177,20 +194,7 @@ async function review(jar, path, body, expected = 200) {
   jar.accept(response);
   return response;
 }
-async function proof(address, purpose) {
-  const token = randomBytes(32).toString("base64url");
-  const response = await rest("prepare_waitlist_mailbox_proof", {
-    requested_email: address,
-    requested_purpose: purpose,
-    requested_hash: createHash("sha256").update(token).digest("hex"),
-    p_subject_hash: createHash("sha256").update(randomUUID()).digest("hex"),
-  });
-  check(
-    response.ok && (await response.json()) === true,
-    "Owned local proof issued without email",
-  );
-  return token;
-}
+
 try {
   check(
     /^(npipe:|unix:)/.test(
@@ -231,14 +235,203 @@ try {
   check(
     sql(
       "select (select count(*) from supabase_migrations.schema_migrations)||'|'||(select count(*) from auth.users)||'|'||(select count(*) from public.waitlist_entries);",
-    ) === "55|0|0",
-    "Require 55 migrations and no existing users or waitlist data",
+    ) === "57|0|0",
+    "Require 57 migrations and no existing users or waitlist data",
   );
   check(
     sql("select enabled from private.waitlist_collection_control;") === "f",
     "Local collection initially paused",
   );
+  check(
+    sql(
+      "select (select count(*) from storage.objects)||'|'||(select count(*) from public.profile_review_submissions)||'|'||(select count(*) from private.waitlist_email_outbox)||'|'||(select enabled from private.waitlist_email_control);",
+    ) === "0|0|0|false",
+    "No evidence/queued data and delivery disabled",
+  );
   emptyStack = true;
+  phase = "local TLS certificate setup";
+  command(
+    join(
+      process.env.ProgramFiles ?? "C:/Program Files",
+      "Git/usr/bin/openssl.exe",
+    ),
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "2",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=DNS:localhost,IP:127.0.0.1",
+      "-keyout",
+      ".tools/reviewer-integration/website-local-key.pem",
+      "-out",
+      ".tools/reviewer-integration/website-local-cert.pem",
+    ],
+  );
+  for (const kind of ["key", "cert"])
+    command("docker", [
+      "cp",
+      `.tools/reviewer-integration/website-local-${kind}.pem`,
+      `supabase_db_${project}:/tmp/website-local-${kind}.pem`,
+    ]);
+  command("docker", [
+    "exec",
+    "-u",
+    "root",
+    `supabase_db_${project}`,
+    "chown",
+    "postgres:postgres",
+    "/tmp/website-local-key.pem",
+  ]);
+  command("docker", [
+    "exec",
+    "-u",
+    "postgres",
+    `supabase_db_${project}`,
+    "chmod",
+    "600",
+    "/tmp/website-local-key.pem",
+  ]);
+  phase = "local TLS server configuration";
+  command(
+    "docker",
+    [
+      "exec",
+      "-i",
+      `supabase_db_${project}`,
+      "psql",
+      "-X",
+      "-qAt",
+      "-U",
+      "supabase_admin",
+      "-d",
+      "postgres",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-f",
+      "-",
+    ],
+    "alter system set ssl_cert_file='/tmp/website-local-cert.pem'; alter system set ssl_key_file='/tmp/website-local-key.pem'; alter system set ssl='on'; select pg_reload_conf();",
+  );
+  ca = command("docker", [
+    "exec",
+    `supabase_db_${project}`,
+    "cat",
+    "/tmp/website-local-cert.pem",
+  ]);
+  await delay(1000);
+  phase = "local restricted login provisioning";
+  for (const [role, password] of Object.entries(rolePasswords))
+    sql(`alter role ${role} login password ${quote(password)};`);
+  const connection = (r) => {
+    const db = postgres(roleURL(r), {
+      max: 1,
+      prepare: false,
+      max_pipeline: 1,
+      query_timeout: 10,
+      connect_timeout: 5,
+      ssl: { rejectUnauthorized: true, ca, servername: "localhost" },
+      onnotice: () => {},
+    });
+    dbClients.push(db);
+    return db;
+  };
+  phase = "genuine SQL permission checks";
+  const publicSQL = connection("ayalvi_web_public"),
+    adminSQL = connection("ayalvi_web_admin");
+  for (const [role, db] of [
+    ["ayalvi_web_public", publicSQL],
+    ["ayalvi_web_admin", adminSQL],
+  ]) {
+    check(
+      (await db`select session_user as role`)[0].role === role,
+      "Actual password-authenticated SQL identity",
+    );
+    check(
+      (await db`select ssl from pg_stat_ssl where pid=pg_backend_pid()`)[0]
+        .ssl === true,
+      "Certificate-verified local TLS in use",
+    );
+    const denied = async (text) => {
+      try {
+        await db.unsafe(text);
+      } catch (e) {
+        check(e.code === "42501", "Actual permission denied");
+        return;
+      }
+      throw new CheckFailure("Unexpected SQL privilege");
+    };
+    for (const table of [
+      "public.profiles",
+      "public.messages",
+      "public.waitlist_entries",
+      "public.profile_review_submissions",
+      "auth.users",
+      "storage.objects",
+      "private.waitlist_email_outbox",
+    ])
+      await denied(`select * from ${table} limit 0`);
+    for (const target of [
+      "postgres",
+      "service_role",
+      "authenticated",
+      "anon",
+      "authenticator",
+      "supabase_admin",
+      "ayalvi_waitlist_writer",
+      role === "ayalvi_web_public" ? "ayalvi_web_admin" : "ayalvi_web_public",
+    ])
+      await denied(`set role ${target}`);
+    await denied("select public.reviewer_authorize_session()");
+    if (role === "ayalvi_web_public")
+      await denied("select website_private.dashboard('{}','a')");
+  }
+  check(
+    sql(
+      "select count(*) from pg_auth_members where roleid in (select oid from pg_roles where rolname in ('ayalvi_web_public','ayalvi_web_admin','ayalvi_mail_worker')) and member in (select oid from pg_roles where rolname in ('anon','authenticated','service_role','authenticator'));",
+    ) === "0",
+    "Browser and API roles cannot assume website identities",
+  );
+  const { openProof } = await import(
+    pathToFileURL(
+      join(
+        homedir(),
+        "Downloads/lovu/lovu/ops/waitlist-email-worker/proofs.ts",
+      ),
+    )
+  );
+  // Read-only use of the completed worker, transpiled in memory for Node's strip-only TS loader.
+  const workerSource = readFileSync(
+    join(homedir(), "Downloads/lovu/lovu/ops/waitlist-email-worker/worker.ts"),
+    "utf8",
+  );
+  const workerCode = ts
+    .transpileModule(workerSource, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+      },
+    })
+    .outputText.replace(
+      "'./proofs.ts'",
+      JSON.stringify(
+        pathToFileURL(
+          join(
+            homedir(),
+            "Downloads/lovu/lovu/ops/waitlist-email-worker/proofs.ts",
+          ),
+        ).href,
+      ),
+    );
+  const { runBatch, deliveryProfile } = await import(
+    "data:text/javascript;base64," + Buffer.from(workerCode).toString("base64")
+  );
+
   const env = {
     ...process.env,
     PATH: dirname(process.execPath) + delimiter + process.env.PATH,
@@ -251,14 +444,15 @@ try {
   Object.assign(env, {
     VERCEL: "",
     WEBSITE_RATE_LIMIT_HMAC_KEY: hmac,
-    SUPABASE_URL: backend,
-    SUPABASE_SECRET_KEY: service,
+    WEBSITE_PUBLIC_DATABASE_URL: roleURL("ayalvi_web_public"),
+    WEBSITE_ADMIN_DATABASE_URL: roleURL("ayalvi_web_admin"),
+    WEBSITE_DATABASE_CA_PEM: ca,
+    WAITLIST_EMAIL_TOKEN_KEYS_JSON: JSON.stringify({ current: proofKey }),
+    WAITLIST_EMAIL_TOKEN_KEY_ID: "current",
     REVIEW_SUPABASE_URL: backend,
     REVIEW_SUPABASE_PUBLISHABLE_KEY: anon,
     REVIEW_SESSION_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
     ADMIN_DASHBOARD_PASSWORD: adminPassword,
-    RESEND_API_KEY: "",
-    WAITLIST_FROM_EMAIL: "",
     WAITLIST_PRIVACY_EMAIL_ENABLED: "true",
     WAITLIST_COLLECTION_ENABLED: "true",
     AYALVI_LEGAL_INFORMATION_JSON: readFileSync(
@@ -283,6 +477,14 @@ try {
         env: {
           ...env,
           NEXT_PUBLIC_SITE_URL: site,
+          WEBSITE_PUBLIC_DATABASE_URL:
+            i === 3
+              ? ""
+              : i === 4
+                ? `postgres://ayalvi_web_public:wrong-synthetic@localhost:55422/postgres`
+                : env.WEBSITE_PUBLIC_DATABASE_URL,
+          WEBSITE_ADMIN_DATABASE_URL:
+            i === 3 ? "" : env.WEBSITE_ADMIN_DATABASE_URL,
           WAITLIST_COLLECTION_ENABLED: i === 2 ? "false" : "true",
         },
         stdio: ["ignore", "ignore", "ignore"],
@@ -387,6 +589,78 @@ try {
     ) === "1",
     "Referral credited exactly once",
   );
+  check(
+    sql(
+      `select count(*) from private.waitlist_email_outbox where kind='welcome' and entry_id=(select id from public.waitlist_entries where email=${quote(referred)});`,
+    ) === "1",
+    "Duplicate/normalized retries enqueue exactly one welcome",
+  );
+  check(
+    sql("select enabled from private.waitlist_email_control;") === "f",
+    "Website never enables email delivery",
+  );
+  const worker = connection("ayalvi_mail_worker"),
+    delivered = [];
+  const profile = deliveryProfile(
+    "Ayalvi <fixture@example.invalid>",
+    "https://website.example.invalid",
+  );
+  const store = {
+    maintain: () => worker`select website_private.maintain_mail()`,
+    claim: () => worker`select * from website_private.claim_mail(1)`,
+    prepare: async (c, p) =>
+      (
+        await worker`select website_private.prepare_mail(${c.id}::uuid,${c.lease_token}::uuid,${worker.json(p)}) as result`
+      )[0].result,
+    finish: async (c, r) =>
+      (
+        await worker`select website_private.finish_mail(${c.id}::uuid,${c.lease_token}::uuid,${r}) as result`
+      )[0].result,
+  };
+  sql("update private.waitlist_email_control set enabled=true;");
+  try {
+    await runBatch(
+      store,
+      (mail) => {
+        delivered.push(mail);
+        return Promise.resolve();
+      },
+      profile,
+      { current: proofKey },
+      true,
+    );
+  } finally {
+    sql("update private.waitlist_email_control set enabled=false;");
+  }
+  check(
+    delivered.length === 2,
+    "Existing backend worker delivers only owned welcome intents to mocked provider",
+  );
+  check(
+    delivered.find((m) => m.to[0] === owner)?.text.includes("/ref/" + referral),
+    "Genuine owned referral link is mailbox-only",
+  );
+  check(
+    !delivered
+      .find((m) => m.to[0] === referred)
+      ?.text.includes("/ref/" + referral),
+    "Referred user never receives referrer's owned code",
+  );
+  // Rollback after enqueueing undoes both business row and delivery intent.
+  await publicSQL
+    .begin(async (tx) => {
+      await tx`select website_private.submit_waitlist(${tx.json(entry("rollback-" + run + "@example.invalid"))},${createHash("sha256").update(randomUUID()).digest("hex")})`;
+      throw new CheckFailure("expected rollback");
+    })
+    .catch((e) => {
+      if (e.message !== "expected rollback") throw e;
+    });
+  check(
+    sql(
+      `select count(*) from public.waitlist_entries where email=${quote("rollback-" + run + "@example.invalid")};`,
+    ) === "0",
+    "Registration and outbox roll back together",
+  );
   reset("waitlist_register");
   phase = "multi-process shared admission";
   const concurrent = await Promise.all(
@@ -436,6 +710,36 @@ try {
     privacyBodies[0] === privacyBodies[1],
     "Existing/absent mailbox receipts are identical",
   );
+  const proof = async (address, purpose) => {
+    const response = await post(sites[0], "/api/waitlist/privacy", {
+      action: "request",
+      email: address,
+      purpose,
+    });
+    check(response.status === 200, "Real website proof intent accepted");
+    const job = JSON.parse(
+      sql(
+        `select row_to_json(o) from private.waitlist_email_outbox o join public.waitlist_entries w on w.id=o.entry_id where w.email=${quote(address)} and o.purpose=${quote(purpose)} and o.state='queued' order by o.created_at desc limit 1;`,
+      ),
+    );
+    check(
+      sql(
+        `select o.expires_at=p.expires_at from private.waitlist_email_outbox o join private.waitlist_mailbox_proofs p using(token_hash) where o.id=${quote(job.id)};`,
+      ) === "t",
+      "Outbox preserves exact original proof expiry",
+    );
+    const raw = await openProof(
+      job.token_envelope,
+      purpose,
+      job.token_hash,
+      proofKey,
+    );
+    check(
+      !JSON.stringify(job).includes(raw),
+      "Database contains no plaintext proof secret",
+    );
+    return raw;
+  };
   const token = await proof(referred, "unsubscribe");
   for (const value of [token, token, randomBytes(32).toString("base64url")]) {
     const r = await post(sites[1], "/api/waitlist/privacy", {
@@ -477,6 +781,7 @@ try {
   sql(
     `delete from private.waitlist_mailbox_proofs where entry_id=(select id from public.waitlist_entries where email=${quote(referred)}) and purpose='delete';`,
   );
+  reset("mailbox_issue");
   const deletion = await proof(referred, "delete");
   check(
     (
@@ -531,6 +836,40 @@ try {
       "update private.website_budgets set operation='admin_login' where operation='local-test-unavailable';",
     );
   }
+  phase = "missing credentials and connection failures";
+  for (const site of [sites[3], sites[4]]) {
+    const r = await signup(site, email());
+    check(
+      r.status === 503,
+      "Missing/invalid restricted credential fails closed",
+    );
+    check(
+      !(await r.text()).match(/password|postgres|constraint|stack|secret/i),
+      "Database errors never reach HTTP body",
+    );
+  }
+  phase = "database connection interruption";
+  sql(
+    "update private.waitlist_collection_control set enabled=true;select pg_terminate_backend(pid) from pg_stat_activity where usename='ayalvi_web_public';",
+  );
+  reset("waitlist_register");
+  const interrupted = await signup(sites[0], owner);
+  check(
+    [200, 503].includes(interrupted.status),
+    "Interrupted connection either recovers or fails generically",
+  );
+  check(
+    !(await interrupted.text()).match(
+      /postgres|password|SQLSTATE|stack|secret/i,
+    ),
+    "Interrupted request exposes no driver detail",
+  );
+  const recovered = await signup(sites[0], owner);
+  check(
+    recovered.status === 200,
+    "Restricted pool reconnects without broad fallback",
+  );
+  sql("update private.waitlist_collection_control set enabled=false;");
   phase = "administrative contracts";
   const login = await post(
     sites[0],
@@ -559,13 +898,29 @@ try {
     entries: [{ id: ownerId, expected_status: "waiting" }],
     target: "priority",
   };
+  try {
+    await adminSQL.begin(async (tx) => {
+      await tx`select website_private.transition(${tx.json(action)},${createHash("sha256").update(randomUUID()).digest("hex")})`;
+      throw new CheckFailure("transition rollback");
+    });
+  } catch (e) {
+    if (e.message !== "transition rollback")
+      throw new CheckFailure(
+        "Direct transition SQLSTATE " +
+          (/^[A-Z0-9]{5}$/.test(e.code ?? "") ? e.code : "unavailable"),
+      );
+  }
+  const mutation = await post(sites[1], "/admin/waitlist/status", action, {
+    cookie: adminCookie,
+  });
   check(
-    (
-      await post(sites[1], "/admin/waitlist/status", action, {
-        cookie: adminCookie,
-      })
-    ).status === 200,
-    "Updated admin mutation RPC accepts shared subject",
+    mutation.status === 200,
+    "Admin mutation HTTP " +
+      mutation.status +
+      "; active admin DB sessions=" +
+      sql(
+        "select count(*) from pg_stat_activity where usename='ayalvi_web_admin';",
+      ),
   );
   check(
     sql(
@@ -678,6 +1033,36 @@ try {
   check(loggedOut.status === 303, "Logout remains unmetered and available");
   await review(jar, "review", { action: "list" }, 401);
   console.log(
+    `PASS: ${checks} genuine restricted website/SQL/Auth assertions, mocked provider only.`,
+  );
+  if (process.argv.includes("--browser")) {
+    phase = "existing browser regression suite";
+    for (const child of children) child.kill();
+    for (const db of dbClients) await db.end({ timeout: 2 });
+    await delay(1000);
+    sql(
+      `delete from public.waitlist_entries where email in (${emails.map(quote).join(",")});update private.website_budgets set accepted=0,subject_count=0,subjects='{}',window_start='-infinity';update private.waitlist_collection_control set enabled=true;`,
+    );
+    emails.push("test@example.test");
+    sql(
+      `select set_config('request.jwt.claim.role','service_role',false);select public.submit_waitlist_private(${quote(JSON.stringify(entry("test@example.test")))}::jsonb,${quote(createHash("sha256").update(randomUUID()).digest("hex"))});`,
+    );
+    const browser = spawn(
+      process.execPath,
+      ["scripts/local-validation.mjs", "browser"],
+      { env: { ...env }, stdio: "inherit", windowsHide: true },
+    );
+    children.push(browser);
+    const status = await new Promise((resolve) => {
+      browser.on("exit", resolve);
+      browser.on("error", () => resolve(1));
+    });
+    check(
+      status === 0,
+      "Existing browser suite passed using real restricted SQL",
+    );
+  }
+  console.log(
     `PASS: ${checks} genuine isolated local integration assertions; no hosted access or outbound email.`,
   );
 } catch (error) {
@@ -686,10 +1071,28 @@ try {
   );
   process.exitCode = 1;
 } finally {
+  for (const kind of ["key", "cert"]) {
+    try {
+      unlinkSync(`.tools/reviewer-integration/website-local-${kind}.pem`);
+    } catch {
+      /* absent fixture */
+    }
+  }
   for (const child of children) child.kill();
+  for (const db of dbClients) await db.end({ timeout: 2 }).catch(() => {});
   if (emptyStack) {
     try {
-      sql("update private.waitlist_collection_control set enabled=false;");
+      sql(
+        "update private.waitlist_collection_control set enabled=false;update private.waitlist_email_control set enabled=false;",
+      );
+      for (const role of Object.keys(rolePasswords))
+        sql(`alter role ${role} nologin password null;`);
+      const browserEmails = sql(
+        "select email from public.waitlist_entries where email ~ '^synthetic-[0-9]+@example[.]test$';",
+      )
+        .split("\n")
+        .filter(Boolean);
+      emails.push(...browserEmails);
       for (const id of users) {
         const r = await fetch(`${backend}/auth/v1/admin/users/${id}`, {
           method: "DELETE",

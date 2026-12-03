@@ -1,44 +1,50 @@
 // @vitest-environment node
 import { it, expect, vi, beforeEach } from "vitest";
-vi.mock("server-only", () => ({}));
-const { rpc, createClient } = vi.hoisted(() => ({
-  rpc: vi.fn(),
-  createClient: vi.fn(),
-}));
-vi.mock("@supabase/supabase-js", () => ({ createClient }));
+const m = vi.hoisted(() => ({ query: vi.fn(), database: vi.fn() }));
+vi.mock("@/lib/database/client", () => ({ database: m.database }));
 import { insertEntry } from "@/lib/supabase/waitlist";
 const entry = {
-  email: "test@example.com",
-  city_region: "Zürich",
+  email: "test@example.invalid",
+  city_region: "Local synthetic",
   gender: "Woman",
   interested_in: "Men",
   is_18_plus: true as const,
 };
 beforeEach(() => {
-  rpc.mockReset();
-  createClient.mockReturnValue({ rpc });
-  vi.stubEnv("SUPABASE_URL", "https://example.invalid");
-  vi.stubEnv("SUPABASE_SECRET_KEY", "test-server-key");
-  return () => vi.unstubAllEnvs();
+  m.query.mockReset();
+  m.database.mockReturnValue(
+    Object.assign(m.query, { json: (x: unknown) => x }),
+  );
 });
-it("uses only the metered private RPC and discloses no entry or referral information", async () => {
-  rpc.mockResolvedValue({ data: { status: "received" }, error: null });
+it("uses only the public SQL bridge and never exposes a code or membership", async () => {
+  m.query.mockResolvedValue([{ result: { status: "received" } }]);
   expect(await insertEntry(entry)).toEqual({ code: undefined });
-  expect(rpc).toHaveBeenCalledWith("submit_waitlist_private", {
-    p_entry: entry,
-    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-  });
+  expect(m.database).toHaveBeenCalledWith("public");
+  expect(m.query).toHaveBeenCalledWith(
+    expect.any(Array),
+    entry,
+    expect.stringMatching(/^[a-f0-9]{64}$/),
+  );
+  expect(m.query.mock.calls[0][0].join("?")).toContain(
+    "website_private.submit_waitlist",
+  );
 });
-it("rejects raw errors, legacy codes, null and unexpected receipts safely", async () => {
+it("fails closed on raw errors, legacy codes and unexpected receipts", async () => {
   for (const result of [
-    { data: null, error: { code: "23505", message: "private details" } },
-    { data: "ABCDEF1234", error: null },
-    { data: null, error: null },
-    { data: { status: "received", referralCode: "ABCDEF1234" }, error: null },
+    "ABCDEF1234",
+    null,
+    { status: "received", referralCode: "ABCDEF1234" },
   ]) {
-    rpc.mockResolvedValue(result);
+    m.query.mockResolvedValue([{ result }]);
     await expect(insertEntry(entry)).rejects.toThrow(
       "Service temporarily unavailable",
     );
   }
+  m.query.mockRejectedValue({
+    code: "23505",
+    message: "private database detail",
+  });
+  await expect(insertEntry(entry)).rejects.toThrow(
+    "Service temporarily unavailable",
+  );
 });

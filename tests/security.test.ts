@@ -13,14 +13,14 @@ it("guards database code with server-only and no public secret variable", () => 
   );
   for (const path of [...files("components"), ...files("lib/analytics")])
     expect(readFileSync(path, "utf8")).not.toMatch(
-      /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|RESEND_API_KEY|service_role/,
+      /WEBSITE_PUBLIC_DATABASE_URL|WEBSITE_ADMIN_DATABASE_URL|WAITLIST_EMAIL_TOKEN_KEYS_JSON|SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|RESEND_API_KEY|service_role/,
     );
 });
 it("contains no server secret in production client assets when built", () => {
   if (!existsSync(".next/static")) return;
   for (const path of files(".next/static").filter((p) => p.endsWith(".js")))
     expect(readFileSync(path, "utf8")).not.toMatch(
-      /SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|RESEND_API_KEY|AYALVI_BUILD_SECRET_CANARY|ayalvi-e2e-server-only-canary|E2E-only-admin-password/,
+      /WEBSITE_PUBLIC_DATABASE_URL|WEBSITE_ADMIN_DATABASE_URL|WAITLIST_EMAIL_TOKEN_KEYS_JSON|SUPABASE_SECRET_KEY|ADMIN_DASHBOARD_PASSWORD|REVIEW_SESSION_ENCRYPTION_KEY|RESEND_API_KEY|AYALVI_BUILD_SECRET_CANARY|ayalvi-e2e-server-only-canary|E2E-only-admin-password/,
     );
 }, 15000);
 
@@ -48,7 +48,7 @@ it("keeps admin credentials and data access server-only with no logging", () => 
   );
 });
 
-it("email SDK and templates stay behind the server-only boundary", () => {
+it("proof encryption and invite templates stay behind the server-only boundary", () => {
   for (const file of files("lib/email"))
     expect(readFileSync(file, "utf8")).toMatch(/import ["']server-only["']/);
   for (const file of files("components"))

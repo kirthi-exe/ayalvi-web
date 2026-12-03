@@ -20,7 +20,7 @@ function Chart({ title, items }: { title: string; items: Breakdown[] }) {
     <section className="admin-panel">
       <h2>{title}</h2>
       {items.length ? (
-        <ul className="admin-chart">
+        <ul className="admin-chart" tabIndex={0} aria-label={`${title} values`}>
           {items.map((item) => (
             <li key={item.label}>
               <div>

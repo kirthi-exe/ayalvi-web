@@ -1,7 +1,6 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
+import { database } from "../database/client";
 import { requireAdmin } from "./auth";
-import { backendFetch } from "../supabase/transport";
 import { parseFilters, type SearchParams } from "./filters";
 import { budgetSubject, BudgetFailure, rpcFailure } from "../security/budget";
 export type Breakdown = { label: string; count: number };
@@ -55,24 +54,16 @@ export async function loadDashboard(
   const filters = parseFilters(query);
   if (!filters) return { kind: "invalid" as const };
   try {
-    const url = process.env.SUPABASE_URL,
-      key = process.env.SUPABASE_SECRET_KEY;
-    if (!url || !key) throw new Error("Unavailable");
-    const client = createClient(url, key, {
-      global: { fetch: backendFetch },
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-        detectSessionInUrl: false,
-      },
-    });
-    const { data, error } = await client.rpc("admin_waitlist_dashboard", {
-      p_filters: filters,
-      p_subject_hash: budgetSubject("admin_read", headers),
-    });
-    if (error) throw rpcFailure(error);
+    const sql = database("admin");
+    let data;
+    try {
+      data = (
+        await sql`select website_private.dashboard(${sql.json(filters)},${budgetSubject("admin_read", headers)}) as result`
+      )[0]?.result;
+    } catch (error) {
+      throw rpcFailure(error);
+    }
     if (
-      error ||
       !data?.overview ||
       !data?.pagination ||
       !data?.breakdowns ||

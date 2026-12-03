@@ -7,10 +7,6 @@ vi.mock("@/lib/legal/collection", () => ({
 vi.mock("@/lib/validation/abuse", () => ({
   verifyAbuseProtection: vi.fn(async () => true),
 }));
-vi.mock("@/lib/email/confirmation", () => ({
-  sendWaitlistConfirmation: vi.fn(),
-  reportEmailFailure: vi.fn(),
-}));
 import { validate } from "@/lib/validation/waitlist";
 vi.mock("@/lib/supabase/waitlist", () => ({ insertEntry: vi.fn() }));
 import { insertEntry } from "@/lib/supabase/waitlist";

@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   client: vi.fn(),
 }));
 vi.mock("next/headers", () => ({ cookies: mocks.cookies }));
-vi.mock("@supabase/supabase-js", () => ({ createClient: mocks.client }));
+vi.mock("@/lib/database/client", () => ({ database: mocks.client }));
 import { POST } from "@/app/admin/waitlist/status/route";
 import { createSession } from "@/lib/admin/session";
 import { parseStatusAction } from "@/lib/admin/transitions";
@@ -30,11 +30,11 @@ beforeEach(() => {
     "ADMIN_DASHBOARD_PASSWORD",
     "test-invite-only-password-0123456789",
   );
-  vi.stubEnv("SUPABASE_URL", "https://example.test");
-  vi.stubEnv("SUPABASE_SECRET_KEY", "test-only");
   mocks.cookies.mockResolvedValue({ get: () => ({ value: createSession() }) });
-  mocks.client.mockReturnValue({ rpc: mocks.rpc });
-  mocks.rpc.mockResolvedValue({ data: { changed: 1 }, error: null });
+  mocks.client.mockReturnValue(
+    Object.assign(mocks.rpc, { json: (value: unknown) => value }),
+  );
+  mocks.rpc.mockResolvedValue([{ result: { changed: 1 } }]);
 });
 afterEach(() => {
   vi.clearAllMocks();
@@ -61,18 +61,20 @@ it("rejects cross-origin and missing Origin before database access", async () =>
 it("updates through only the restricted RPC without email configuration", async () => {
   vi.stubEnv("RESEND_API_KEY", "");
   expect(await (await POST(req())).json()).toEqual({ success: true });
-  expect(mocks.rpc).toHaveBeenCalledWith("admin_transition_waitlist", {
-    p_action: payload,
-    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-  });
+  expect(mocks.client).toHaveBeenCalledWith("admin");
+  expect(mocks.rpc).toHaveBeenCalledWith(
+    expect.any(Array),
+    payload,
+    expect.stringMatching(/^[a-f0-9]{64}$/),
+  );
 });
 it("hides returned and thrown DB errors", async () => {
   for (const error of [false, true]) {
     if (error) mocks.rpc.mockRejectedValue(new Error("private SQL secret"));
     else
-      mocks.rpc.mockResolvedValue({
-        error: { message: "private SQL secret" },
-        data: null,
+      mocks.rpc.mockRejectedValue({
+        code: "XX000",
+        message: "private SQL secret",
       });
     const response = await POST(req());
     expect(response.status).toBe(503);

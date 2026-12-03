@@ -64,7 +64,7 @@ export default function WaitlistPrivacyPage() {
         r.ok
           ? token
             ? "Request received. Valid, unexpired requests have been applied."
-            : "If this address is registered, a confirmation link will be sent."
+            : "Request received. If eligible, a confirmation email will be queued. Delivery may take time."
           : "This service is unavailable. Please try again later.",
       );
       if (r.ok) {

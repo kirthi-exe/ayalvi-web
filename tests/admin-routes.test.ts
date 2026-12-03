@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({
     throw new Error(`REDIRECT:${url}`);
   },
 }));
-vi.mock("@supabase/supabase-js", () => ({ createClient: mocks.createClient }));
+vi.mock("@/lib/database/client", () => ({ database: mocks.createClient }));
 vi.mock("@/lib/admin/rate-limit", () => ({ allowLoginAttempt: mocks.allow }));
 import { loadDashboard } from "@/lib/admin/data";
 import { createSession, validSession, cookieName } from "@/lib/admin/session";
@@ -26,10 +26,10 @@ import { POST as logout } from "@/app/admin/logout/route";
 const password = "route-test-only-password-0123456789";
 beforeEach(() => {
   vi.stubEnv("ADMIN_DASHBOARD_PASSWORD", password);
-  vi.stubEnv("SUPABASE_URL", "https://example.test");
-  vi.stubEnv("SUPABASE_SECRET_KEY", "test-only");
   mocks.cookies.mockResolvedValue({ get: () => undefined });
-  mocks.createClient.mockReturnValue({ rpc: mocks.rpc });
+  mocks.createClient.mockReturnValue(
+    Object.assign(mocks.rpc, { json: (value: unknown) => value }),
+  );
   mocks.allow.mockReturnValue(true);
 });
 afterEach(() => {
@@ -58,21 +58,24 @@ it("rejects expired or forged session before reading any data", async () => {
 });
 it("loads only the restricted RPC after authentication and validates filters", async () => {
   mocks.cookies.mockResolvedValue({ get: () => ({ value: createSession() }) });
-  mocks.rpc.mockResolvedValue({
-    data: {
-      overview: {},
-      pagination: {},
-      breakdowns: {},
-      recent: [],
-      top_referrers: [],
+  mocks.rpc.mockResolvedValue([
+    {
+      result: {
+        overview: {},
+        pagination: {},
+        breakdowns: {},
+        recent: [],
+        top_referrers: [],
+      },
     },
-    error: null,
-  });
+  ]);
   expect((await loadDashboard({ status: "waiting" })).kind).toBe("ready");
-  expect(mocks.rpc).toHaveBeenCalledWith("admin_waitlist_dashboard", {
-    p_filters: { page: 1, status: "waiting" },
-    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-  });
+  expect(mocks.createClient).toHaveBeenCalledWith("admin");
+  expect(mocks.rpc).toHaveBeenCalledWith(
+    expect.any(Array),
+    { page: 1, status: "waiting" },
+    expect.stringMatching(/^[a-f0-9]{64}$/),
+  );
   expect((await loadDashboard({ status: "bad" })).kind).toBe("invalid");
   expect(mocks.rpc).toHaveBeenCalledTimes(1);
 });

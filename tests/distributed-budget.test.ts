@@ -8,13 +8,15 @@ import {
 import { backendFailure } from "@/lib/reviewer/failure";
 import { retrySeconds } from "@/lib/security/retry";
 
+const m = vi.hoisted(() => ({ query: vi.fn(), database: vi.fn() }));
+vi.mock("@/lib/database/client", () => ({ database: m.database }));
 beforeEach(() => {
+  m.query.mockReset();
+  m.database.mockReturnValue(m.query);
   vi.stubEnv(
     "WEBSITE_RATE_LIMIT_HMAC_KEY",
     Buffer.alloc(32, 7).toString("base64url"),
   );
-  vi.stubEnv("SUPABASE_URL", "http://127.0.0.1:3101");
-  vi.stubEnv("SUPABASE_SECRET_KEY", "synthetic-only");
   vi.stubEnv("VERCEL", "");
 });
 afterEach(() => {
@@ -63,36 +65,28 @@ it.each(["", "short", "a".repeat(44), Buffer.alloc(31).toString("base64url")])(
     );
   },
 );
-it("makes exactly one admission request with only the server-derived operation and hash", async () => {
-  const fetcher = vi
-    .fn()
-    .mockResolvedValue(
-      Response.json({ allowed: true, retry_after_seconds: 0 }),
-    );
-  vi.stubGlobal("fetch", fetcher);
+
+it("makes exactly one parameterized admin admission with server-derived subject", async () => {
+  m.query.mockResolvedValue([
+    { result: { allowed: true, retry_after_seconds: 0 } },
+  ]);
   await consumeAdmission(
     "mfa_verify",
     new Headers({ "x-forwarded-for": "192.0.2.1" }),
   );
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  const [url, init] = fetcher.mock.calls[0];
-  expect(url).toBe("http://127.0.0.1:3101/rest/v1/rpc/website_consume_budget");
-  expect(JSON.parse(init.body)).toEqual({
-    p_operation: "mfa_verify",
-    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-  });
-  expect(init).toMatchObject({ cache: "no-store", redirect: "error" });
-  expect(init.body).not.toContain("192.0.2.1");
-});
-it("preserves the shared denial and bounded retry duration", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({ allowed: false, retry_after_seconds: 17 }),
-      ),
+  expect(m.database).toHaveBeenCalledWith("admin");
+  expect(m.query).toHaveBeenCalledTimes(1);
+  expect(m.query).toHaveBeenCalledWith(
+    expect.any(Array),
+    "mfa_verify",
+    expect.stringMatching(/^[a-f0-9]{64}$/),
   );
+  expect(JSON.stringify(m.query.mock.calls)).not.toContain("192.0.2.1");
+});
+it("preserves shared denial and bounded retry duration", async () => {
+  m.query.mockResolvedValue([
+    { result: { allowed: false, retry_after_seconds: 17 } },
+  ]);
   await expect(
     consumeAdmission("reviewer_login", new Headers()),
   ).rejects.toMatchObject({ status: 429, retryAfter: 17 });
@@ -103,39 +97,42 @@ it.each([
   { allowed: false, retry_after_seconds: 901 },
   { allowed: false, retry_after_seconds: "10" },
   {},
-])("fails closed on malformed decisions (%#)", async (body) => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+])("malformed admission fails closed (%#)", async (result) => {
+  m.query.mockResolvedValue([{ result }]);
   await expect(
     consumeAdmission("mfa_enroll", new Headers()),
   ).rejects.toMatchObject({ status: 503 });
 });
-it("never falls back during network or database failure", async () => {
-  for (const response of [
-    () => Promise.reject(Error("private upstream details")),
-    async () => Response.json({ message: "private" }, { status: 500 }),
-  ]) {
-    const fetcher = vi.fn(response);
-    vi.stubGlobal("fetch", fetcher);
-    await expect(
-      consumeAdmission("admin_login", new Headers()),
-    ).rejects.toMatchObject({
-      status: 503,
-      message: "Service temporarily unavailable",
-    });
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  }
+it("database interruption never falls back to HTTP or broad credentials", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  m.query.mockRejectedValue(Error("private connection details"));
+  await expect(
+    consumeAdmission("admin_login", new Headers()),
+  ).rejects.toMatchObject({
+    status: 503,
+    message: "Service temporarily unavailable",
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(m.query).toHaveBeenCalledTimes(1);
 });
 it("extracts only validated retry details and collection pause markers", async () => {
   expect(
     rpcFailure({
-      code: "rate_limited",
-      details: '{"retry_after_seconds":25,"private":"ignored"}',
+      code: "PGRST",
+      message: JSON.stringify({
+        code: "rate_limited",
+        details: '{"retry_after_seconds":25,"private":"ignored"}',
+      }),
     }),
   ).toMatchObject({ status: 429, retryAfter: 25 });
   expect(
     rpcFailure({
-      code: "rate_limited",
-      details: '{"retry_after_seconds":"25"}',
+      code: "PGRST",
+      message: JSON.stringify({
+        code: "rate_limited",
+        details: '{"retry_after_seconds":"25"}',
+      }),
     }).status,
   ).toBe(503);
   expect(rpcFailure({ code: "PT503" })).toMatchObject({
@@ -169,3 +166,19 @@ it.each([null, "0", "-1", "1.5", "901", "1\n", "001", "later"])(
   "rejects unsafe Retry-After (%#)",
   (value) => expect(retrySeconds(value)).toBeUndefined(),
 );
+it.each([
+  null,
+  "not-json",
+  JSON.stringify({ code: "rate_limited", details: "not-json" }),
+  JSON.stringify({ code: "wrong", details: '{"retry_after_seconds":2}' }),
+  JSON.stringify({
+    code: "rate_limited",
+    details: '{"retry_after_seconds":901}',
+  }),
+  "x".repeat(2049),
+])("untrusted SQL error details fail closed (%#)", (message) => {
+  expect(rpcFailure({ code: "PGRST", message }).status).toBe(503);
+  expect(rpcFailure({ code: "PGRST", message }).message).toBe(
+    "Service temporarily unavailable",
+  );
+});

@@ -1,98 +1,87 @@
 // @vitest-environment node
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
-vi.mock("server-only", () => ({}));
-const m = vi.hoisted(() => ({
-  rpc: vi.fn(),
-  send: vi.fn(),
-  tasks: [] as (() => Promise<void>)[],
-}));
-vi.mock("@supabase/supabase-js", () => ({
-  createClient: () => ({ rpc: m.rpc }),
-}));
-vi.mock("resend", () => ({
-  Resend: class {
-    emails = { send: m.send };
-  },
-}));
-vi.mock("next/server", () => ({
-  after: (f: () => Promise<void>) => m.tasks.push(f),
-}));
+const m = vi.hoisted(() => ({ query: vi.fn(), database: vi.fn() }));
+vi.mock("@/lib/database/client", () => ({ database: m.database }));
 vi.mock("@/lib/validation/abuse", () => ({
   verifyAbuseProtection: vi.fn(async () => true),
 }));
 import { POST } from "@/app/api/waitlist/privacy/route";
-import { verifyAbuseProtection } from "@/lib/validation/abuse";
-import { sendPrivacyProof } from "@/lib/email/waitlist-privacy";
 import { consumeProof } from "@/lib/supabase/waitlist-privacy";
+import { verifyAbuseProtection } from "@/lib/validation/abuse";
 const request = (body: unknown) =>
-  new Request("https://ayalvi.example/api/waitlist/privacy", {
+  new Request("https://website.example.invalid/api/waitlist/privacy", {
     method: "POST",
     headers: {
-      origin: "https://ayalvi.example",
-      "Content-Type": "application/json",
+      origin: "https://website.example.invalid",
+      "content-type": "application/json",
     },
     body: JSON.stringify(body),
   });
 beforeEach(() => {
-  m.rpc.mockReset();
-  m.send.mockReset().mockResolvedValue({ data: { id: "mock" }, error: null });
-  m.tasks.length = 0;
-  vi.mocked(verifyAbuseProtection).mockResolvedValue(true);
-  vi.stubEnv("SUPABASE_URL", "https://example.invalid");
-  vi.stubEnv("SUPABASE_SECRET_KEY", "mock-only");
+  m.query.mockReset().mockResolvedValue([{ result: { status: "received" } }]);
+  m.database
+    .mockReset()
+    .mockReturnValue(Object.assign(m.query, { json: (x: unknown) => x }));
   vi.stubEnv("WAITLIST_PRIVACY_EMAIL_ENABLED", "true");
-  vi.stubEnv("RESEND_API_KEY", "mock-only");
-  vi.stubEnv("WAITLIST_FROM_EMAIL", "sender@example.test");
-  vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://ayalvi.example");
+  vi.stubEnv("WAITLIST_EMAIL_TOKEN_KEY_ID", "current");
+  vi.stubEnv(
+    "WAITLIST_EMAIL_TOKEN_KEYS_JSON",
+    JSON.stringify({ current: Buffer.alloc(32, 9).toString("base64url") }),
+  );
+  vi.mocked(verifyAbuseProtection).mockResolvedValue(true);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
-it("existing, absent and mailbox-throttled requests have identical receipts after shared admission", async () => {
-  const results = [];
-  for (const exists of [true, false, false]) {
-    m.rpc.mockResolvedValueOnce({ data: exists, error: null });
-    const r = await POST(
-      request({
-        action: "request",
-        purpose: "unsubscribe",
-        email: "person@example.test",
-      }),
+it("existing, absent and mailbox-throttled requests return identical neutral receipts", async () => {
+  const receipts = [];
+  for (const email of [
+    " Person@Example.invalid ",
+    "absent@example.invalid",
+    "person@example.invalid",
+  ]) {
+    const response = await POST(
+      request({ action: "request", purpose: "unsubscribe", email }),
     );
-    results.push([r.status, await r.text()]);
-    expect(m.rpc).toHaveBeenCalledTimes(results.length);
-    for (const task of m.tasks.splice(0)) await task();
+    receipts.push([response.status, await response.text()]);
   }
-  expect(results[0]).toEqual(results[1]);
-  expect(results[1]).toEqual(results[2]);
-  expect(m.send).toHaveBeenCalledTimes(1);
-  const body = m.rpc.mock.calls[0][1];
-  expect(body.requested_hash).toMatch(/^[a-f0-9]{64}$/);
-  expect(JSON.stringify(results)).not.toContain(body.requested_hash);
-  const text = m.send.mock.calls[0][0].text;
-  expect(text).toContain("/waitlist/privacy#token=");
-  expect(text).not.toContain("?token=");
+  expect(receipts[0]).toEqual(receipts[1]);
+  expect(receipts[1]).toEqual(receipts[2]);
+  expect(m.database).toHaveBeenCalledWith("public");
+  expect(m.query).toHaveBeenCalledTimes(3);
+  const [, payload, subject] = m.query.mock.calls[0];
+  expect(payload.email).toBe("person@example.invalid");
+  expect(Object.keys(payload).sort()).toEqual([
+    "email",
+    "key_id",
+    "purpose",
+    "token_envelope",
+    "token_hash",
+  ]);
+  expect(payload.token_hash).toMatch(/^[a-f0-9]{64}$/);
+  expect(subject).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify(receipts)).not.toMatch(
+    /token|referral|duplicate|sent|delivered/,
+  );
 });
-it("confirmation sends only the hash and purpose to the service RPC", async () => {
-  m.rpc.mockResolvedValue({ error: null });
+it("confirmation sends only purpose and token hash through the restricted bridge", async () => {
   await consumeProof("x".repeat(43), "delete");
-  expect(m.rpc.mock.calls[0][0]).toBe("consume_waitlist_mailbox_proof");
-  expect(m.rpc.mock.calls[0][1]).toEqual({
-    requested_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-    requested_purpose: "delete",
-    p_subject_hash: expect.stringMatching(/^[a-f0-9]{64}$/),
-  });
-  expect(JSON.stringify(m.rpc.mock.calls)).not.toContain("x".repeat(43));
+  const [sql, purpose, hash, subject] = m.query.mock.calls[0];
+  expect(sql.join("?")).toContain("website_private.consume_proof");
+  expect(purpose).toBe("delete");
+  expect(hash).toMatch(/^[a-f0-9]{64}$/);
+  expect(subject).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify(m.query.mock.calls)).not.toContain("x".repeat(43));
 });
-it("no GET action exists, malformed and cross-origin confirmations cannot consume", async () => {
-  const r = request({
+it("cross-origin, invalid, oversized, malformed and disabled requests perform no SQL", async () => {
+  const cross = request({
     action: "confirm",
     purpose: "delete",
     token: "x".repeat(43),
   });
-  r.headers.set("origin", "https://foreign.test");
-  expect((await POST(r)).status).toBe(403);
+  cross.headers.set("origin", "https://foreign.example.invalid");
+  expect((await POST(cross)).status).toBe(403);
   expect(
     (
       await POST(
@@ -104,10 +93,22 @@ it("no GET action exists, malformed and cross-origin confirmations cannot consum
       )
     ).status,
   ).toBe(400);
-  expect(m.rpc).not.toHaveBeenCalled();
-});
-it("body limits, rate budget and default-off prevent work", async () => {
   expect((await POST(request({ padding: "x".repeat(2000) }))).status).toBe(413);
+  const malformed = request({});
+  Object.defineProperty(malformed, "body", {
+    value: new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode("{"));
+        c.close();
+      },
+    }),
+  });
+  expect((await POST(malformed)).status).toBe(400);
+  vi.stubEnv("WAITLIST_PRIVACY_EMAIL_ENABLED", "");
+  expect((await POST(request({}))).status).toBe(503);
+  expect(m.query).not.toHaveBeenCalled();
+});
+it("independent abuse denial prevents enqueueing", async () => {
   vi.mocked(verifyAbuseProtection).mockResolvedValue(false);
   expect(
     (
@@ -115,36 +116,54 @@ it("body limits, rate budget and default-off prevent work", async () => {
         request({
           action: "request",
           purpose: "delete",
-          email: "person@example.test",
+          email: "person@example.invalid",
         }),
       )
     ).status,
   ).toBe(429);
-  vi.stubEnv("WAITLIST_PRIVACY_EMAIL_ENABLED", "");
-  expect((await POST(request({}))).status).toBe(503);
-  await sendPrivacyProof("person@example.test", "x".repeat(43), "delete");
-  expect(m.rpc).not.toHaveBeenCalled();
-  expect(m.send).not.toHaveBeenCalled();
+  expect(m.query).not.toHaveBeenCalled();
 });
-it("provider errors are not logged verbatim", async () => {
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  m.send.mockRejectedValue(Error("private-token-and-address"));
-  await sendPrivacyProof("person@example.test", "x".repeat(43), "delete");
-  expect(log).toHaveBeenCalledWith("waitlist_privacy: delivery_failed");
-  expect(JSON.stringify(log.mock.calls)).not.toContain("private-token");
-});
-
-it("malformed JSON is a safe client error and performs no proof work", async () => {
+it("raw SQL/connection failures and malformed receipts remain generic", async () => {
+  for (const result of [null, { status: "received", exists: true }]) {
+    m.query.mockResolvedValue([{ result }]);
+    expect(
+      (
+        await POST(
+          request({
+            action: "request",
+            purpose: "delete",
+            email: "person@example.invalid",
+          }),
+        )
+      ).status,
+    ).toBe(503);
+  }
+  m.query.mockRejectedValue({
+    code: "XX000",
+    message: "private SQL credentials",
+  });
   const response = await POST(
-    new Request("https://ayalvi.example/api/waitlist/privacy", {
-      method: "POST",
-      headers: {
-        origin: "https://ayalvi.example",
-        "content-type": "application/json",
-      },
-      body: "{",
+    request({
+      action: "request",
+      purpose: "delete",
+      email: "person@example.invalid",
     }),
   );
-  expect(response.status).toBe(400);
-  expect(m.rpc).not.toHaveBeenCalled();
+  expect(response.status).toBe(503);
+  expect(await response.text()).toBe('{"received":true}');
+});
+it("missing proof encryption configuration fails closed before issuing a proof", async () => {
+  vi.stubEnv("WAITLIST_EMAIL_TOKEN_KEYS_JSON", "");
+  expect(
+    (
+      await POST(
+        request({
+          action: "request",
+          purpose: "delete",
+          email: "person@example.invalid",
+        }),
+      )
+    ).status,
+  ).toBe(503);
+  expect(m.query).not.toHaveBeenCalled();
 });
